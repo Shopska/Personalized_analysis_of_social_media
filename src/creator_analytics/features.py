@@ -224,6 +224,7 @@ def add_posting_history_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[s
 def _asof_snapshot(
     keys: pd.DataFrame, snapshots: pd.DataFrame, lag_days: int, strict: bool
 ) -> pd.DataFrame:
+    """Last snapshot on/before ``create_day - lag_days`` (strictly before if ``strict``)."""
     left = (
         keys.assign(lookup_day=keys["create_day"] - pd.Timedelta(days=lag_days))
         .dropna(subset=["lookup_day"])
@@ -238,7 +239,33 @@ def _asof_snapshot(
         direction="backward",
         allow_exact_matches=not strict,
     )
-    return merged.set_index("video_id")[CREATOR_DAILY_COLS]
+    return merged.set_index("video_id")[["snap_day"] + CREATOR_DAILY_COLS]
+
+
+def creator_snapshots(df: pd.DataFrame, creator_daily: pd.DataFrame) -> pd.DataFrame:
+    """Creator snapshots used for each video, aligned with ``df.index``.
+
+    ``snap_day`` / ``CREATOR_DAILY_COLS``: the last snapshot strictly before the publish
+    day. There is no same-day fallback: a same-day snapshot can already contain the
+    video's own early engagement (see notebook 08), so videos without an earlier
+    snapshot get NaN. ``snap_day_7d`` / ``follower_count_7d``: the last snapshot on or
+    before ``create_day - 7``.
+    """
+    snaps = creator_daily.copy()
+    snaps["snap_day"] = pd.to_datetime(snaps["date"], errors="coerce")
+    snaps = snaps.dropna(subset=["snap_day"]).sort_values("snap_day")
+    snaps = snaps[["author_id", "snap_day"] + CREATOR_DAILY_COLS]
+
+    keys = df[["video_id", "author_id", "create_day"]]
+    at_publish = _asof_snapshot(keys, snaps, 0, strict=True)
+    week_before = _asof_snapshot(keys, snaps, 7, strict=False)
+
+    out = pd.DataFrame(index=df.index)
+    for c in ["snap_day"] + CREATOR_DAILY_COLS:
+        out[c] = df["video_id"].map(at_publish[c])
+    out["snap_day_7d"] = df["video_id"].map(week_before["snap_day"])
+    out["follower_count_7d"] = df["video_id"].map(week_before["follower_count"])
+    return out
 
 
 def add_creator_context_features(
@@ -246,22 +273,12 @@ def add_creator_context_features(
 ) -> tuple[pd.DataFrame, list[str]]:
     """Creator account state from the last snapshot strictly before the publish day.
 
-    Falls back to the same-day snapshot only when no earlier one exists.
+    Videos with no earlier snapshot get NaN (no same-day fallback).
     """
     out = df.copy()
-    snaps = creator_daily.copy()
-    snaps["snap_day"] = pd.to_datetime(snaps["date"], errors="coerce")
-    snaps = snaps.dropna(subset=["snap_day"]).sort_values("snap_day")
-    snaps = snaps[["author_id", "snap_day"] + CREATOR_DAILY_COLS]
-
-    keys = out[["video_id", "author_id", "create_day"]]
-    snap = _asof_snapshot(keys, snaps, 0, strict=True).combine_first(
-        _asof_snapshot(keys, snaps, 0, strict=False)
-    )
-    snap_7d = _asof_snapshot(keys, snaps, 7, strict=False)
-
-    at_publish = {c: out["video_id"].map(snap[c]).clip(lower=0) for c in CREATOR_DAILY_COLS}
-    followers_7d = out["video_id"].map(snap_7d["follower_count"]).clip(lower=0)
+    snap = creator_snapshots(out, creator_daily)
+    at_publish = {c: snap[c].clip(lower=0) for c in CREATOR_DAILY_COLS}
+    followers_7d = snap["follower_count_7d"].clip(lower=0)
 
     out["followers_log"] = np.log1p(at_publish["follower_count"])
     out["following_log"] = np.log1p(at_publish["following_count"])
