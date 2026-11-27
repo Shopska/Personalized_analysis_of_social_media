@@ -105,6 +105,61 @@ def train_test_split_by_creator(
     return train_df.reset_index(drop=True), test_df.reset_index(drop=True)
 
 
+def recompute_relative_target(df: pd.DataFrame, author_column: str = "author_id") -> pd.DataFrame:
+    """Recompute ``target_rel`` / ``creator_baseline`` from ``target_abs`` and the train rows.
+
+    The baseline is the creator's median ``target_abs`` over ``split == "train"`` rows
+    (global train median for a creator without train rows).
+    """
+    out = df.copy()
+    train = out["split"].eq("train")
+    med = out.loc[train].groupby(author_column)["target_abs"].median()
+    baseline = out[author_column].map(med).fillna(out.loc[train, "target_abs"].median())
+    out["creator_baseline"] = baseline
+    out["target_rel"] = out["target_abs"] - baseline
+    return out
+
+
+def chrono_split(
+    df: pd.DataFrame,
+    test_frac: float = 0.2,
+    embargo_days: int = 14,
+    author_column: str = "author_id",
+    time_column: str = "create_time",
+) -> pd.DataFrame:
+    """Per-creator chronological split with an embargo; adds a ``split`` column.
+
+    For every creator, the latest ``test_frac`` of videos (by publish time) are
+    ``"test"``. Earlier videos published less than ``embargo_days`` before the creator's
+    first test video are ``"embargo"`` (used by neither train nor test): with a day-14
+    target, their outcome would not yet be known when the test period starts. The rest
+    are ``"train"``.
+
+    Why: with a random split, train and test videos of one creator are interleaved in
+    time, and account-state features let a model look up the outcome of a test video's
+    same-day train neighbours (notebook 08).
+
+    If ``target_abs`` is present, ``target_rel`` and ``creator_baseline`` are recomputed
+    from the new train rows.
+    """
+    from creator_analytics.features import to_datetime_any
+
+    out = df.copy()
+    t = out[time_column]
+    t = t if pd.api.types.is_datetime64_any_dtype(t) else to_datetime_any(t)
+    rank = t.groupby(out[author_column]).rank(method="first", pct=True)
+    is_test = rank > 1 - test_frac
+    first_test = t[is_test].groupby(out.loc[is_test, author_column]).min()
+    cutoff = out[author_column].map(first_test) - pd.Timedelta(days=embargo_days)
+    is_train = ~is_test & (t <= cutoff)
+    out["split"] = "embargo"
+    out.loc[is_train, "split"] = "train"
+    out.loc[is_test, "split"] = "test"
+    if "target_abs" in out.columns:
+        out = recompute_relative_target(out, author_column)
+    return out
+
+
 def prepare_dataset(
     videos: pd.DataFrame,
     engagement: pd.DataFrame,
@@ -113,13 +168,18 @@ def prepare_dataset(
     test_size: float = 0.2,
     seed: int = 42,
     target_day: int = 14,
+    split_method: str = "chrono_embargo",
+    embargo_days: int = 14,
 ) -> pd.DataFrame:
     """Clean, filter and split the videos table into the modelling set.
 
     Drops videos with a non-monotonic ``play_count`` (data-collection resets) and
     videos with no engagement record at exactly ``target_day``, keeps creators with at
-    least ``min_videos`` videos, and adds a ``split`` column (``"train"``/``"test"``)
-    stratified by creator.
+    least ``min_videos`` videos, and adds a ``split`` column.
+
+    ``split_method="chrono_embargo"`` (default): :func:`chrono_split`, values
+    ``"train"`` / ``"embargo"`` / ``"test"``. ``split_method="random"``: the old random
+    split stratified by creator (``"train"`` / ``"test"``), kept for comparison.
     """
     from creator_analytics.targets import get_nonmonotonic_video_ids
 
@@ -128,9 +188,15 @@ def prepare_dataset(
     keep = ~videos["video_id"].isin(bad_ids) & videos["video_id"].isin(day_ids)
     df = filter_creators(videos[keep], author_column, min_videos)
 
-    train_df, _ = train_test_split_by_creator(df, author_column, test_size, seed)
-    df = df.copy()
-    is_train = df["video_id"].isin(set(train_df["video_id"]))
-    df["split"] = is_train.map({True: "train", False: "test"})
+    if split_method == "chrono_embargo":
+        df = chrono_split(df, test_frac=test_size, embargo_days=embargo_days)
+    elif split_method == "random":
+        train_df, _ = train_test_split_by_creator(df, author_column, test_size, seed)
+        df = df.copy()
+        is_train = df["video_id"].isin(set(train_df["video_id"]))
+        df["split"] = is_train.map({True: "train", False: "test"})
+    else:
+        raise ValueError(f"split_method must be 'chrono_embargo' or 'random', got {split_method!r}")
     df.attrs["n_nonmonotonic_excluded"] = len(bad_ids)
+    df.attrs["split_method"] = split_method
     return df
