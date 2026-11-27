@@ -1,12 +1,15 @@
-"""Feature ablation CV for B1 (global RF) — saves results/ablation.csv.
+"""Feature ablation CV for B1 (global RF) — saves results/ablation_<split>.csv.
 
-Trains B1 across all feature combinations using 5-fold StratifiedKFold
-by author_id. Test data is never used.
+Trains B1 across all feature combinations with the CV scheme from the config
+(chronological expanding-window CV within each creator, 14-day embargo; the relative
+target is re-centred on each fold's train rows). Model selection uses CV only; test
+metrics are added afterwards for a few reference combinations (all features,
+leave-one-out of emotions and creator_context) and are not used for any choice.
 
 Run from the project root:
     python scripts/run_ablation.py
 
-Estimated wall time: ~15 min (27 combos × 5-fold CV, 12 cores).
+The old random-split results stay in results/ablation.csv (notebook 07).
 """
 
 import os
@@ -16,6 +19,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 
 ROOT = Path(__file__).parent.parent
 os.chdir(ROOT)
@@ -28,6 +34,8 @@ from creator_analytics.ablation import (  # noqa: E402
     cv_global_rf,
 )
 from creator_analytics.config import load_config  # noqa: E402
+from creator_analytics.evaluate import compute_metrics  # noqa: E402
+from creator_analytics.pipeline import cv_folds_for, split_label  # noqa: E402
 
 # ── Load data ─────────────────────────────────────────────────────────────────
 cfg = load_config("config/default.yaml")
@@ -36,16 +44,20 @@ SEED = cfg["seed"]
 
 print("Loading data...")
 data, spec = fe.load_feature_table(PROCESSED)
-idx = pd.read_parquet(PROCESSED / "dataset_index.parquet")
 
 FEATURES_GLOBAL = spec["features"]
 
-TRAIN = idx["split"].eq("train")
-X_train_global = data.loc[TRAIN.values, FEATURES_GLOBAL].reset_index(drop=True)
-y_train = idx.loc[TRAIN, "target_rel"].reset_index(drop=True)
-auth_train = idx.loc[TRAIN, "author_id"].reset_index(drop=True)
+SPLIT = split_label(cfg)
+train = data[data["split"].eq("train")].reset_index(drop=True)
+test = data[data["split"].eq("test")].reset_index(drop=True)
+X_train_global = train[FEATURES_GLOBAL]
+y_train = train["target_rel"]
+auth_train = train["author_id"]
+CV = cv_folds_for(cfg, train)
+TARGET_ABS = train["target_abs"] if cfg["cv"].get("method") == "chrono" else None
+TEST_EVAL = {"all_features", "LOO_emotions", "LOO_creator_context"}
 
-print(f"Train: {len(X_train_global):,}  Creators: {auth_train.nunique()}")
+print(f"Split: {SPLIT}  Train: {len(train):,}  Creators: {auth_train.nunique()}  Folds: {len(CV)}")
 
 # ── Configs (fixed, no re-search) ─────────────────────────────────────────────
 B1_PARAMS = {
@@ -73,7 +85,7 @@ def aggregate_folds(fold_metrics: list[dict]) -> dict:
 
 # ── B1 ablation ───────────────────────────────────────────────────────────────
 print("\n" + "=" * 60)
-print(f"B1 global RF — {len(combos)} combinations, 5-fold CV")
+print(f"B1 global RF — {len(combos)} combinations, {len(CV)}-fold {cfg['cv'].get('method')} CV")
 print("=" * 60)
 
 b1_records = []
@@ -90,8 +102,9 @@ for i, combo in enumerate(combos, 1):
         auth_train,
         features=feats,
         rf_params=B1_PARAMS,
-        n_splits=5,
         seed=SEED,
+        cv=CV,
+        target_abs=TARGET_ABS,
     )
     agg = aggregate_folds(fold_metrics)
     elapsed = time.time() - t0
@@ -100,14 +113,26 @@ for i, combo in enumerate(combos, 1):
         f"RMSE={agg['cv_rmse_mean']:.4f}±{agg['cv_rmse_std']:.4f}  "
         f"Spear={agg['cv_spearman_mean']:.4f}  {elapsed:.0f}s"
     )
+    test_cols = {}
+    if combo["combination"] in TEST_EVAL:
+        rf = Pipeline(
+            [
+                ("imp", SimpleImputer(strategy="median")),
+                ("rf", RandomForestRegressor(**B1_PARAMS, n_jobs=-1, random_state=SEED)),
+            ]
+        ).fit(X_train_global[feats], y_train)
+        tm = compute_metrics(test["target_rel"], rf.predict(test[feats]))
+        test_cols = {f"test_{k}": tm[k] for k in ["rmse", "mae", "spearman"]}
     b1_records.append(
         {
             "model": "B1_RF_global",
+            "split": SPLIT,
             "combination": combo["combination"],
             "type": combo["type"],
             "groups_label": combo["groups_label"],
             "n_features": len(feats),
             **agg,
+            **test_cols,
         }
     )
 
@@ -123,13 +148,8 @@ if not baseline.empty:
     df["rmse_vs_baseline"] = df["cv_rmse_mean"] - base_rmse
     df["spearman_vs_baseline"] = df["cv_spearman_mean"] - base_spear
 
-# Test columns — filled later in NB08 for baseline + best combo only
-df["test_rmse"] = float("nan")
-df["test_mae"] = float("nan")
-df["test_spearman"] = float("nan")
-
 # ── Save ──────────────────────────────────────────────────────────────────────
-out = Path("results/ablation.csv")
+out = Path(f"results/ablation_{SPLIT}.csv")
 df.to_csv(out, index=False)
 print(f"\nSaved {out}  ({len(df)} rows)")
 print(df[["combination", "n_features", "cv_rmse_mean", "rmse_vs_baseline"]].to_string())

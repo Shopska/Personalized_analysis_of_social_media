@@ -5,6 +5,8 @@ paths:
   checksums: data/raw/CHECKSUMS.txt
   metrics: results/metrics.json
   experiments_log: results/experiments.md
+  leaderboard: results/leaderboard.csv
+  models_dir: models
   processed_dir: data/processed
 
 data:
@@ -27,10 +29,25 @@ features:
     - emotion_max
 
 split:
+  # chrono_embargo: per creator, the latest test_size of videos -> test; earlier videos
+  # published < embargo_days before the creator's first test video are dropped
+  # (day-14 outcome not yet known). random: the old random split, kept for comparison.
+  method: chrono_embargo
   test_size: 0.2
+  embargo_days: 14
 
 cv:
-  n_splits: 5
+  # chrono: expanding window in time within each creator, same embargo (models.py).
+  method: chrono
+  n_splits: 4
+  val_frac: 0.1
+  embargo_days: 14
+
+tuning:
+  n_iter_rf: 10
+  n_iter_xgb: 15
+  n_iter_lgbm: 15
+  rf_subsample_n: 50000
 
 model:
   active: null   # заповните, коли з'являться моделі

@@ -15,7 +15,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 
 from creator_analytics.evaluate import compute_metrics, compute_per_creator_metrics
-from creator_analytics.models import make_cv_splits
+from creator_analytics.models import fold_relative_target, make_cv_splits
 
 _CONTENT_KEYS = ["format", "description", "transcript", "emotions", "music", "hashtags", "cat_*"]
 _CONTEXT_KEYS = ["timing", "posting_history", "creator_context", "vs_creator"]
@@ -143,22 +143,32 @@ def cv_global_rf(
     rf_params: dict,
     n_splits: int = 5,
     seed: int = 42,
+    cv: list[tuple[np.ndarray, np.ndarray]] | None = None,
+    target_abs: pd.Series | None = None,
 ) -> list[dict]:
-    """5-fold StratifiedKFold CV for a global RF on ``features``.
+    """CV for a global RF on ``features``; one metric dict per fold.
 
-    Returns list of 5 per-fold metric dicts (rmse, mae, spearman, median_creator_spearman).
-    Test data is never a parameter.
+    ``cv``: precomputed folds (e.g. :func:`make_chrono_cv_splits`); default is
+    ``n_splits`` random StratifiedKFold folds by author. ``target_abs``: re-centre the
+    relative target on each fold's train rows. Test data is never a parameter.
     """
-    splits = make_cv_splits(auth_train, n_splits=n_splits, seed=seed)
+    splits = cv if cv is not None else make_cv_splits(auth_train, n_splits=n_splits, seed=seed)
     results = []
     for train_idx, val_idx in splits:
+        y_fold = (
+            y_train
+            if target_abs is None
+            else pd.Series(
+                fold_relative_target(target_abs, auth_train, train_idx), index=y_train.index
+            )
+        )
         pipe = Pipeline(
             [
                 ("imp", SimpleImputer(strategy="median")),
                 ("rf", RandomForestRegressor(**rf_params, n_jobs=-1, random_state=seed)),
             ]
         )
-        pipe.fit(X_train.iloc[train_idx][features], y_train.iloc[train_idx])
+        pipe.fit(X_train.iloc[train_idx][features], y_fold.iloc[train_idx])
         preds = pipe.predict(X_train.iloc[val_idx][features])
-        results.append(_fold_metrics(y_train.iloc[val_idx], preds, auth_train.iloc[val_idx]))
+        results.append(_fold_metrics(y_fold.iloc[val_idx], preds, auth_train.iloc[val_idx]))
     return results
