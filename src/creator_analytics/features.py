@@ -10,7 +10,10 @@ Leakage rules
 -------------
 - No ``engagement_daily`` column is ever used as a feature.
 - Anything learned from data (fill values, creator medians, top hashtags, category
-  levels) is computed on the train split only and then applied to all videos.
+  levels, the redundancy filter) is computed on the train split only and then applied
+  to all videos. These steps live in :func:`fit_transform_features`, so that chronological
+  CV can refit them on each fold's train part (:func:`fold_feature_frames`); the steps
+  that learn nothing are in :func:`build_base_table`.
 - Anything time-dependent (posting history, follower counts, sound popularity) uses
   only data from before the video's publish time.
 """
@@ -520,19 +523,32 @@ def select_features(
     return FeatureSelection(features, kept, zero_var, redundant, pairs)
 
 
-def build_feature_table(
+# Columns the fitted steps (:func:`fit_transform_features`) read from the base table.
+BASE_EXTRA_COLUMNS = EMOTIONS + ["hashtag_list", "ratio", "topic", "music_source"]
+# Group order of the feature table (and of the redundancy filter, see select_features).
+GROUP_ORDER = [
+    "format",
+    "timing",
+    "posting_history",
+    "creator_context",
+    "description",
+    "transcript",
+    "emotions",
+    "music",
+    "hashtags",
+    "vs_creator",
+]
+
+
+def build_base_table(
     df: pd.DataFrame,
     creator_daily: pd.DataFrame,
     all_videos: pd.DataFrame | None = None,
-    top_n_hashtags: int = 25,
-    rare_min_share: float = 0.01,
-    redundancy_threshold: float = 0.95,
-    keep_priority: Collection[str] = ("emotion_max",),
-) -> tuple[pd.DataFrame, FeatureSelection, dict]:
-    """Run every feature step on a prepared table (needs ``split``; targets optional).
+) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """Feature steps that learn nothing from data (row-wise or past-only).
 
-    Returns the full table, the feature selection and extra metadata
-    (top hashtags and categorical levels) for ``feature_spec.json``.
+    The result does not depend on which videos are train, so it is computed once and
+    shared by the final model and every CV fold. Returns the table and its groups.
     """
     groups: dict[str, list[str]] = {}
     out = add_time_columns(df)
@@ -542,16 +558,97 @@ def build_feature_table(
     out, groups["creator_context"] = add_creator_context_features(out, creator_daily)
     out, groups["description"] = add_description_features(out)
     out, groups["transcript"] = add_transcript_features(out)
-    out, groups["emotions"] = add_emotion_features(out)
     out, groups["music"] = add_music_features(out, all_videos)
+    return out, groups
+
+
+def fit_transform_features(
+    base: pd.DataFrame,
+    base_groups: dict[str, list[str]],
+    top_n_hashtags: int = 25,
+    rare_min_share: float = 0.01,
+    redundancy_threshold: float = 0.95,
+    keep_priority: Collection[str] = (),
+    exclude_groups: Collection[str] = (),
+) -> tuple[pd.DataFrame, FeatureSelection, dict]:
+    """Feature steps that learn from data, fitted on the rows with ``split == "train"``.
+
+    Emotion fill values, top hashtags, imputation medians, ``*_vs_creator`` references,
+    categorical levels and the zero-variance / redundancy filter all come from the train
+    rows only; other rows (validation, embargo, test) are only transformed. Row order and
+    index are kept. ``exclude_groups`` are left out of the final feature set (their
+    columns are still built, e.g. ``emotion_max`` for ``emotion_max_vs_creator``).
+    """
+    groups = {g: list(cols) for g, cols in base_groups.items()}
+    out, groups["emotions"] = add_emotion_features(base)
     out, groups["hashtags"], hashtag_map = add_hashtag_features(out, top_n_hashtags)
+    # keep the historical group order: it decides which feature of a redundant pair stays
+    order = [g for g in GROUP_ORDER if g in groups] + [g for g in groups if g not in GROUP_ORDER]
+    groups = {g: groups[g] for g in order}
     out = impute_numeric(out, [c for cols in groups.values() for c in cols])
     out, groups["vs_creator"] = add_vs_creator_features(out)
     out, cat_groups, levels = add_categorical_features(out, min_share=rare_min_share)
     groups.update(cat_groups)
-    selection = select_features(out, groups, redundancy_threshold, keep_priority)
-    extra = {"top_hashtags": hashtag_map, "categorical_levels": levels}
+    kept = {g: cols for g, cols in groups.items() if g not in set(exclude_groups)}
+    selection = select_features(out, kept, redundancy_threshold, keep_priority)
+    extra = {
+        "top_hashtags": hashtag_map,
+        "categorical_levels": levels,
+        "excluded_groups": sorted(set(exclude_groups) & set(groups)),
+    }
     return out, selection, extra
+
+
+def build_feature_table(
+    df: pd.DataFrame,
+    creator_daily: pd.DataFrame,
+    all_videos: pd.DataFrame | None = None,
+    top_n_hashtags: int = 25,
+    rare_min_share: float = 0.01,
+    redundancy_threshold: float = 0.95,
+    keep_priority: Collection[str] = (),
+    exclude_groups: Collection[str] = (),
+) -> tuple[pd.DataFrame, FeatureSelection, dict]:
+    """Run every feature step on a prepared table (needs ``split``; targets optional).
+
+    :func:`build_base_table` followed by :func:`fit_transform_features`. Returns the full
+    table, the feature selection and extra metadata (top hashtags, categorical levels,
+    excluded groups) for ``feature_spec.json``.
+    """
+    base, base_groups = build_base_table(df, creator_daily, all_videos)
+    return fit_transform_features(
+        base,
+        base_groups,
+        top_n_hashtags=top_n_hashtags,
+        rare_min_share=rare_min_share,
+        redundancy_threshold=redundancy_threshold,
+        keep_priority=keep_priority,
+        exclude_groups=exclude_groups,
+    )
+
+
+def fold_feature_frames(
+    base: pd.DataFrame,
+    base_groups: dict[str, list[str]],
+    train_idx: np.ndarray,
+    val_idx: np.ndarray,
+    **feature_params,
+) -> tuple[pd.DataFrame, pd.DataFrame, FeatureSelection]:
+    """Feature matrices for one CV fold, with every fitted step fitted on the fold's train.
+
+    ``train_idx`` / ``val_idx`` are positions in ``base``. The rows are relabelled
+    (``train`` / ``val``) and passed to :func:`fit_transform_features`, so imputation
+    medians, ``*_vs_creator`` references (the creator's median over the fold's train
+    videos, which are all earlier than its validation videos), top hashtags, rare
+    categories and the redundancy filter never see the validation videos.
+    Returns ``(X_train, X_val, selection)`` as float32 frames, in the order of the indices.
+    """
+    tr, va = np.asarray(train_idx), np.asarray(val_idx)
+    rows = base.iloc[np.concatenate([tr, va])].copy()
+    rows["split"] = np.array(["train"] * len(tr) + ["val"] * len(va))
+    table, selection, _ = fit_transform_features(rows, base_groups, **feature_params)
+    X = table[selection.features].astype("float32")
+    return X.iloc[: len(tr)], X.iloc[len(tr) :], selection
 
 
 def build_features(
@@ -599,6 +696,31 @@ def save_feature_table(
     with open(out_dir / "feature_spec.json", "w", encoding="utf-8") as f:
         json.dump(spec, f, ensure_ascii=False, indent=2)
     return spec
+
+
+def save_base_table(
+    base: pd.DataFrame, base_groups: dict[str, list[str]], processed_dir: str | Path
+) -> None:
+    """Write ``base_features.parquet`` + ``base_groups.json`` (inputs of the CV folds)."""
+    out_dir = Path(processed_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cols = [c for c in META_COLUMNS if c in base.columns]
+    cols += [c for g in base_groups.values() for c in g] + BASE_EXTRA_COLUMNS
+    base[list(dict.fromkeys(cols))].to_parquet(out_dir / "base_features.parquet", index=False)
+    with open(out_dir / "base_groups.json", "w", encoding="utf-8") as f:
+        json.dump(base_groups, f, indent=2)
+
+
+def load_base_table(processed_dir: str | Path) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """Load the table written by :func:`save_base_table`."""
+    in_dir = Path(processed_dir)
+    base = pd.read_parquet(in_dir / "base_features.parquet")
+    base["hashtag_list"] = base["hashtag_list"].apply(
+        lambda v: [] if v is None else [str(t) for t in v]
+    )
+    base["hashtag_set"] = base["hashtag_list"].apply(set)
+    with open(in_dir / "base_groups.json", encoding="utf-8") as f:
+        return base, json.load(f)
 
 
 def load_feature_table(processed_dir: str | Path) -> tuple[pd.DataFrame, dict]:

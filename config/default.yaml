@@ -25,8 +25,13 @@ features:
   top_n_hashtags: 25
   rare_category_min_share: 0.01
   redundancy_threshold: 0.95
-  keep_priority:
-    - emotion_max
+  # Pairs with |Spearman| > redundancy_threshold: keep these features, drop the partner.
+  keep_priority: []
+  # Groups built but left out of the final feature set. emotions: removing the group
+  # lowers chronological CV RMSE (notebook 09). Their columns are still computed, so
+  # emotion_max_vs_creator (vs_creator) and dominant_emotion_* (cat_*) stay available.
+  exclude_groups:
+    - emotions
 
 split:
   # chrono_embargo: per creator, the latest test_size of videos -> test; earlier videos
@@ -39,6 +44,9 @@ split:
 cv:
   # chrono: expanding window in time within each creator, same embargo (models.py).
   method: chrono
+  # per_fold: imputation, *_vs_creator, top hashtags, rare categories and the redundancy
+  # filter are refitted on each fold's train part. global: fitted once on all train.
+  preprocessing: per_fold
   n_splits: 4
   val_frac: 0.1
   embargo_days: 14
