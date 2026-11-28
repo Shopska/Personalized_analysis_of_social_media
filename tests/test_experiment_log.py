@@ -19,6 +19,11 @@ def test_log_experiment_writes_split_column_and_dedups_per_split(tmp_path):
     assert "| Date | Name | Split |" in text
     assert text.count("| B2_XGB | random |") == 1
     assert text.count("| B2_XGB | chrono_embargo |") == 1
+    log_experiment(
+        path, "B2_XGB", "2026-11-28", "97 global", "B2", {}, None, METRICS, split="chrono_embargo"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert text.count("| B2_XGB | chrono_embargo |") == 2  # new feature set, old row kept
 
 
 def test_update_leaderboard_keeps_other_splits(tmp_path):

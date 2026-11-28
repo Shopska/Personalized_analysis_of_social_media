@@ -6,6 +6,10 @@ Design constraints
 - CV folds are passed in as ``cv``. The main pipeline uses
   :func:`make_chrono_cv_splits` (expanding window in time within each creator, with
   an embargo); without ``cv`` the old random StratifiedKFold by author_id is used.
+- A fold is either an index pair into ``X_train`` (features fitted once on the whole
+  train split) or a :class:`FoldData` whose feature matrices were fitted on that fold's
+  train part only (:func:`creator_analytics.features.fold_feature_frames`). The main
+  pipeline uses :class:`FoldData`.
 - With ``target_abs``, each fold's relative target is re-centred on that fold's train
   rows (:func:`fold_relative_target`), so validation outcomes never leak into the
   creator baseline used for training.
@@ -132,25 +136,60 @@ def fold_relative_target(
     return ta - base
 
 
+@dataclass
+class FoldData:
+    """One CV fold with its own feature matrices.
+
+    ``X_train`` / ``X_val`` were built with every fitted preprocessing step fitted on the
+    fold's train rows only; ``train_idx`` / ``val_idx`` are positions in the train split
+    (for the target and author ids). Columns can differ between folds (top hashtags,
+    category levels, redundancy filter).
+    """
+
+    X_train: pd.DataFrame
+    X_val: pd.DataFrame
+    train_idx: np.ndarray
+    val_idx: np.ndarray
+    groups: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def features(self) -> list[str]:
+        return list(self.X_train.columns)
+
+
+CVSpec = list[tuple[np.ndarray, np.ndarray]] | list[FoldData]
+
+
 def _cv_folds(
+    X_train: pd.DataFrame,
     y_train: pd.Series,
     author_ids_train: pd.Series,
     n_splits: int,
     seed: int,
-    cv: list[tuple[np.ndarray, np.ndarray]] | None,
+    cv: CVSpec | None,
     target_abs: pd.Series | None,
-) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """(train_idx, val_idx, y_for_this_fold) triples."""
+) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """(X_fold_train, y_fold_train, X_val, y_val) arrays for every fold."""
     splits = cv if cv is not None else make_cv_splits(author_ids_train, n_splits, seed)
     y_arr = np.asarray(y_train, dtype=float)
+    X_arr = None
     out = []
-    for tr_idx, val_idx in splits:
+    for fold in splits:
+        if isinstance(fold, FoldData):
+            tr_idx, val_idx = fold.train_idx, fold.val_idx
+            X_tr = fold.X_train.to_numpy(dtype=np.float32)
+            X_va = fold.X_val.to_numpy(dtype=np.float32)
+        else:
+            tr_idx, val_idx = fold
+            if X_arr is None:
+                X_arr = X_train.to_numpy(dtype=float)
+            X_tr, X_va = X_arr[tr_idx], X_arr[val_idx]
         y_fold = (
             y_arr
             if target_abs is None
             else fold_relative_target(target_abs, author_ids_train, tr_idx)
         )
-        out.append((tr_idx, val_idx, y_fold))
+        out.append((X_tr, y_fold[tr_idx], X_va, y_fold[val_idx]))
     return out
 
 
@@ -233,7 +272,7 @@ def search_random_forest(
     n_iter: int = 30,
     subsample_n: int | None = 50_000,
     n_folds_search: int | None = 3,
-    cv: list[tuple[np.ndarray, np.ndarray]] | None = None,
+    cv: CVSpec | None = None,
     target_abs: pd.Series | None = None,
 ) -> TrainedModel:
     """Random search for global RF; test data is NOT a parameter.
@@ -244,7 +283,7 @@ def search_random_forest(
     """
     rng = np.random.RandomState(seed)
     n_folds = n_folds_search if n_folds_search is not None else n_splits
-    folds = _cv_folds(y_train, author_ids_train, n_folds, seed, cv, target_abs)
+    folds = _cv_folds(X_train, y_train, author_ids_train, n_folds, seed, cv, target_abs)
     X_arr = X_train.to_numpy(dtype=float)
 
     param_dist = {
@@ -257,12 +296,13 @@ def search_random_forest(
     best_cv_rmse, best_params = np.inf, {}
     for i, params in enumerate(ParameterSampler(param_dist, n_iter, random_state=seed)):
         fold_rmses = []
-        for tr_idx, val_idx, y_fold in folds:
-            if subsample_n is not None and len(tr_idx) > subsample_n:
-                tr_idx = rng.choice(tr_idx, size=subsample_n, replace=False)
-            pipe = _rf_pipeline(params, seed).fit(X_arr[tr_idx], y_fold[tr_idx])
-            pred = pipe.predict(X_arr[val_idx])
-            fold_rmses.append(float(np.sqrt(mean_squared_error(y_fold[val_idx], pred))))
+        for X_tr, y_tr, X_va, y_va in folds:
+            if subsample_n is not None and len(y_tr) > subsample_n:
+                rows = rng.choice(len(y_tr), size=subsample_n, replace=False)
+                X_tr, y_tr = X_tr[rows], y_tr[rows]
+            pipe = _rf_pipeline(params, seed).fit(X_tr, y_tr)
+            pred = pipe.predict(X_va)
+            fold_rmses.append(float(np.sqrt(mean_squared_error(y_va, pred))))
         cv_rmse = float(np.mean(fold_rmses))
         logger.info("RF iter %d/%d  RMSE=%.4f  %s", i + 1, n_iter, cv_rmse, params)
         if cv_rmse < best_cv_rmse:
@@ -291,7 +331,7 @@ def search_xgboost(
     seed: int = 42,
     n_iter: int = 30,
     exclude_cols: list[str] | None = None,
-    cv: list[tuple[np.ndarray, np.ndarray]] | None = None,
+    cv: CVSpec | None = None,
     target_abs: pd.Series | None = None,
 ) -> TrainedModel:
     """Random search for global XGBoost with per-fold early stopping.
@@ -302,7 +342,7 @@ def search_xgboost(
         X_train = X_train.drop(columns=[c for c in exclude_cols if c in X_train.columns])
 
     X_arr = X_train.values.astype(float)
-    folds = _cv_folds(y_train, author_ids_train, n_splits, seed, cv, target_abs)
+    folds = _cv_folds(X_train, y_train, author_ids_train, n_splits, seed, cv, target_abs)
     rng = np.random.RandomState(seed)
 
     best_cv_rmse = np.inf
@@ -321,7 +361,7 @@ def search_xgboost(
         }
         fold_rmses: list[float] = []
         fold_rounds: list[int] = []
-        for tr_idx, val_idx, y_fold in folds:
+        for X_tr, y_tr, X_va, y_va in folds:
             mdl = XGBRegressor(
                 **params,
                 n_estimators=1500,
@@ -330,14 +370,9 @@ def search_xgboost(
                 eval_metric="rmse",
                 random_state=seed,
             )
-            mdl.fit(
-                X_arr[tr_idx],
-                y_fold[tr_idx],
-                eval_set=[(X_arr[val_idx], y_fold[val_idx])],
-                verbose=False,
-            )
-            preds = mdl.predict(X_arr[val_idx])
-            fold_rmses.append(float(np.sqrt(mean_squared_error(y_fold[val_idx], preds))))
+            mdl.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+            preds = mdl.predict(X_va)
+            fold_rmses.append(float(np.sqrt(mean_squared_error(y_va, preds))))
             fold_rounds.append(int(mdl.best_iteration))
 
         cv_rmse = float(np.mean(fold_rmses))
@@ -384,14 +419,14 @@ def search_lightgbm(
     n_splits: int = 5,
     seed: int = 42,
     n_iter: int = 30,
-    cv: list[tuple[np.ndarray, np.ndarray]] | None = None,
+    cv: CVSpec | None = None,
     target_abs: pd.Series | None = None,
 ) -> TrainedModel:
     """Random search for global LightGBM with per-fold early stopping."""
     import lightgbm as lgb
 
     X_arr = X_train.values.astype(float)
-    folds = _cv_folds(y_train, author_ids_train, n_splits, seed, cv, target_abs)
+    folds = _cv_folds(X_train, y_train, author_ids_train, n_splits, seed, cv, target_abs)
     rng = np.random.RandomState(seed)
 
     best_cv_rmse = np.inf
@@ -411,16 +446,16 @@ def search_lightgbm(
         }
         fold_rmses: list[float] = []
         fold_rounds: list[int] = []
-        for tr_idx, val_idx, y_fold in folds:
+        for X_tr, y_tr, X_va, y_va in folds:
             mdl = lgb.LGBMRegressor(**params, n_estimators=1500, random_state=seed, verbose=-1)
             mdl.fit(
-                X_arr[tr_idx],
-                y_fold[tr_idx],
-                eval_set=[(X_arr[val_idx], y_fold[val_idx])],
+                X_tr,
+                y_tr,
+                eval_set=[(X_va, y_va)],
                 callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(period=-1)],
             )
-            preds = mdl.predict(X_arr[val_idx])
-            fold_rmses.append(float(np.sqrt(mean_squared_error(y_fold[val_idx], preds))))
+            preds = mdl.predict(X_va)
+            fold_rmses.append(float(np.sqrt(mean_squared_error(y_va, preds))))
             fold_rounds.append(int(mdl.best_iteration_))
 
         cv_rmse = float(np.mean(fold_rmses))

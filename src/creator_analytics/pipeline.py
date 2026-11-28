@@ -7,7 +7,11 @@ Used by the CLI (``python -m creator_analytics build|train|evaluate``) and by
   (:func:`creator_analytics.data.chrono_split`);
 - ``cv.method: chrono`` — expanding-window CV in time within each creator, with the
   same embargo (:func:`creator_analytics.models.make_chrono_cv_splits`), and the
-  relative target re-centred on each fold's train rows.
+  relative target re-centred on each fold's train rows;
+- ``cv.preprocessing: per_fold`` — every fitted feature step (imputation, ``*_vs_creator``,
+  top hashtags, rare categories, redundancy filter) is refitted on each fold's train
+  part (:func:`cv_fold_data`); the final models use the features fitted on the full
+  train split (``data/processed/features.parquet``).
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from creator_analytics.evaluate import (
     update_leaderboard,
 )
 from creator_analytics.models import (
+    FoldData,
     TrainedModel,
     make_chrono_cv_splits,
     make_cv_splits,
@@ -68,9 +73,23 @@ def predictions_path(config: dict) -> Path:
 # ------------------------------------------------------------------ #
 
 
+def feature_params(config: dict, exclude_groups: list[str] | None = None) -> dict:
+    """Keyword arguments of :func:`features.fit_transform_features` from the config."""
+    feat_cfg = config["features"]
+    return {
+        "top_n_hashtags": feat_cfg["top_n_hashtags"],
+        "rare_min_share": feat_cfg["rare_category_min_share"],
+        "redundancy_threshold": feat_cfg["redundancy_threshold"],
+        "keep_priority": list(feat_cfg.get("keep_priority") or []),
+        "exclude_groups": list(
+            (feat_cfg.get("exclude_groups") or []) if exclude_groups is None else exclude_groups
+        ),
+    }
+
+
 def build_processed(config: dict) -> dict:
     """Raw tables -> split + targets + features -> ``data/processed``. Returns the spec."""
-    raw, data_cfg, feat_cfg = config["paths"]["raw_dir"], config["data"], config["features"]
+    raw, data_cfg = config["paths"]["raw_dir"], config["data"]
     videos = load_raw_table(raw, "videos")
     creator_daily = load_raw_table(raw, "creator_daily")
     engagement = load_raw_table(raw, "engagement_daily")
@@ -88,15 +107,9 @@ def build_processed(config: dict) -> dict:
     df = add_targets(df, engagement, day=data_cfg["target_day"])
     logger.info("Split: %s", df["split"].value_counts().to_dict())
 
-    table, selection, extra = fe.build_feature_table(
-        df,
-        creator_daily,
-        all_videos=videos,
-        top_n_hashtags=feat_cfg["top_n_hashtags"],
-        rare_min_share=feat_cfg["rare_category_min_share"],
-        redundancy_threshold=feat_cfg["redundancy_threshold"],
-        keep_priority=feat_cfg["keep_priority"],
-    )
+    base, base_groups = fe.build_base_table(df, creator_daily, all_videos=videos)
+    fe.save_base_table(base, base_groups, config["paths"]["processed_dir"])
+    table, selection, extra = fe.fit_transform_features(base, base_groups, **feature_params(config))
     spec = fe.save_feature_table(
         table,
         selection,
@@ -138,6 +151,41 @@ def cv_folds_for(config: dict, train: pd.DataFrame) -> list[tuple[np.ndarray, np
     return make_cv_splits(train["author_id"], n_splits=cv_cfg["n_splits"], seed=config["seed"])
 
 
+def cv_fold_data(
+    config: dict, train: pd.DataFrame, exclude_groups: list[str] | None = None
+) -> list[FoldData]:
+    """CV folds of :func:`cv_folds_for` with features refitted on each fold's train part.
+
+    ``train`` holds the train rows (``video_id`` in any order); the base table is
+    aligned with it. ``exclude_groups`` overrides ``features.exclude_groups`` (the
+    ablation uses ``[]`` to keep every candidate group).
+    """
+    base, base_groups = fe.load_base_table(config["paths"]["processed_dir"])
+    base = base.set_index("video_id").loc[train["video_id"]].reset_index()
+    params = feature_params(config, exclude_groups)
+    folds = []
+    for k, (tr, va) in enumerate(cv_folds_for(config, train)):
+        X_tr, X_va, sel = fe.fold_feature_frames(base, base_groups, tr, va, **params)
+        folds.append(FoldData(X_tr, X_va, tr, va, sel.groups))
+        logger.info(
+            "Fold %d: %d train / %d val rows, %d features",
+            k + 1,
+            len(tr),
+            len(va),
+            len(sel.features),
+        )
+    return folds
+
+
+def cv_for_training(
+    config: dict, train: pd.DataFrame, exclude_groups: list[str] | None = None
+) -> list[FoldData] | list[tuple[np.ndarray, np.ndarray]]:
+    """Folds as configured: per-fold preprocessing (default) or index folds (``global``)."""
+    if config["cv"].get("preprocessing", "per_fold") == "per_fold":
+        return cv_fold_data(config, train, exclude_groups)
+    return cv_folds_for(config, train)
+
+
 def train_models(config: dict) -> dict:
     """Tune and fit B1 / B2 / C1 on the train split; save models and test predictions."""
     data, spec = load_processed(config)
@@ -145,16 +193,17 @@ def train_models(config: dict) -> dict:
     train = data[data["split"].eq("train")].reset_index(drop=True)
     test = data[data["split"].eq("test")].reset_index(drop=True)
     X_train, y_train, auth_train = train[feats], train["target_rel"], train["author_id"]
-    folds = cv_folds_for(config, train)
+    folds = cv_for_training(config, train)
     tune = config.get("tuning", {})
     target_abs = train["target_abs"] if config["cv"].get("method") == "chrono" else None
     logger.info(
-        "Train %d / test %d videos, %d features, %d CV folds (%s)",
+        "Train %d / test %d videos, %d features, %d CV folds (%s, %s preprocessing)",
         len(train),
         len(test),
         len(feats),
         len(folds),
         config["cv"].get("method"),
+        config["cv"].get("preprocessing", "per_fold"),
     )
 
     out_dir = models_dir(config)
@@ -244,7 +293,10 @@ def evaluate_models(config: dict, today: str | None = None) -> pd.DataFrame:
             test_metrics=m,
             train_time_s=info.get(name, {}).get("train_time_s"),
             comparison=None if name == "B2_XGB" else vs_b2,
-            comment=f"{config['cv'].get('method')} CV; CI/win rate vs B2",
+            comment=(
+                f"{config['cv'].get('method')} CV, "
+                f"{config['cv'].get('preprocessing', 'per_fold')} preprocessing; CI/win rate vs B2"
+            ),
             split=split,
         )
 

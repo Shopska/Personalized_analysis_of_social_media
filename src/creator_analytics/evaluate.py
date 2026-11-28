@@ -221,8 +221,9 @@ def log_experiment(
     """Append one row to results/experiments.md.
 
     comparison: output of paired_comparison() — adds win_rate, p_value, CI columns.
-    split: how train/test were split (``chrono_embargo``, ``random``, …); a row is
-    skipped if the same (name, split) pair is already logged.
+    split: how train/test were split (``chrono_embargo``, ``random``, …). A row is
+    skipped if the same (name, split, model, features) is already logged, so re-running
+    is idempotent while a new feature set adds a row and keeps the old one as history.
     """
     split_str = split or "n/a"
     path = Path(path)
@@ -264,8 +265,8 @@ def log_experiment(
         path.write_text(table_header + line, encoding="utf-8")
     else:
         existing = path.read_text(encoding="utf-8")
-        if f"| {name} | {split_str} |" in existing:
-            return  # idempotent: skip if name already logged
+        if f"| {name} | {split_str} | {model} | {features} |" in existing:
+            return  # idempotent: skip if this name / split / feature set is already logged
         with open(path, "a", encoding="utf-8") as f:
             f.write(line)
 
