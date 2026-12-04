@@ -15,6 +15,7 @@ Run them in order: each one uses the outputs of the previous ones.
 | 05 | `05-alternative-models.ipynb` | Global LightGBM (C1) and Ridge (C2) | `models/alternative/`, `results/predictions/nb05_predictions.parquet` |
 | 06 | `06-model-comparison.ipynb` | Leaderboard of all models + significance tests vs B2 | `results/leaderboard.csv`, `results/figures/nb06_leaderboard.png` |
 | 07 | `07-feature-ablation.ipynb` | Which feature groups matter (27 combinations, B1 model) | `results/ablation.csv`, `results/figures/nb07_loo_contribution.png` |
+| 10 | `10-fe-baseline.ipynb` | FE v2 step 0: baseline RF without emotions, per-fold chrono CV (reference for steps 1–4) | `results/fe_baseline.json`, `results/fe_experiments.csv` |
 
 `data/processed/` and `models/` are not in git, so notebooks 04–07 need notebook 03 to be run first in the same environment.
 
