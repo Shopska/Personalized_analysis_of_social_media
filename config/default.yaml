@@ -43,6 +43,23 @@ cv:
   val_frac: 0.1
   embargo_days: 14
 
+fe_eval:
+  # Feature-engineering experiments (scripts/run_fe_eval.py, creator_analytics.fe_eval).
+  # Step 0 baseline = global RF without emotion features; every later feature group is
+  # compared with it fold by fold on the chrono CV above (kept only if better in all folds).
+  baseline_name: S0_RF_no_emotions
+  exclude_groups: [emotions, cat_dominant_emotion]
+  exclude_prefixes: [emotion_, dominant_emotion]   # also catches emotion_max_vs_creator
+  exclude_features: []
+  rf_params:          # fixed (same as scripts/run_ablation.py); re-tuned at step 4
+    n_estimators: 100
+    min_samples_split: 5
+    min_samples_leaf: 5
+    max_features: 0.3
+    max_depth: null
+  baseline_path: results/fe_baseline.json
+  log_path: results/fe_experiments.csv
+
 tuning:
   n_iter_rf: 10
   n_iter_xgb: 15
