@@ -129,3 +129,19 @@ def test_append_log(tmp_path):
     log = fe_eval.append_log(path, {"step": 1, "name": "b", "verdict": "better"})
     assert list(log["name"]) == ["a", "b"]
     assert list(log.columns) == fe_eval.LOG_COLUMNS
+
+
+def test_cv_per_fold_accepts_per_fold_feature_data():
+    """FoldData path gives the same numbers as index folds when the matrices match."""
+    from creator_analytics.models import FoldData
+
+    df = _train()
+    folds = make_chrono_cv_splits(df["author_id"], df["create_dt"], n_splits=3, val_frac=0.15)
+    feats = ["x1", "x2"]
+    fold_data = [FoldData(df.iloc[tr][feats], df.iloc[va][feats], tr, va) for tr, va in folds]
+    a = fe_eval.cv_per_fold(df, feats, folds, RF)
+    b = fe_eval.cv_per_fold(df, [feats] * len(folds), fold_data, RF)
+    pd.testing.assert_frame_equal(a, b)
+    assert fe_eval.fold_signature(fold_data) == fe_eval.fold_signature(folds)
+    with pytest.raises(ValueError):
+        fe_eval.cv_per_fold(df, feats, fold_data, RF)

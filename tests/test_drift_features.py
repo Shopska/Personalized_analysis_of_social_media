@@ -34,7 +34,8 @@ def _history_table(n_creators: int = 5, per_creator: int = 60, seed: int = 0) ->
                 {
                     "video_id": f"c{c}v{i}",
                     "author_id": f"c{c}",
-                    "create_dt": pd.Timestamp("2024-06-01") + pd.Timedelta(days=int(d), hours=int(h)),
+                    "create_dt": pd.Timestamp("2024-06-01")
+                    + pd.Timedelta(days=int(d), hours=int(h)),
                     "target_abs": float(rng.normal(6 + c, 1.5)),
                 }
             )
@@ -85,7 +86,9 @@ def test_known_history_ignores_outcomes_not_yet_known(table):
     # a video's own outcome and anything published in the 14 days before it never count
     for i in table.index[:40]:
         r = table.loc[i]
-        recent = (table["author_id"] == r["author_id"]) & (table["create_dt"] > r["create_dt"] - LAG)
+        recent = (table["author_id"] == r["author_id"]) & (
+            table["create_dt"] > r["create_dt"] - LAG
+        )
         h3 = known_history(table.assign(target_abs=np.where(recent, -50.0, table["target_abs"])))
         pd.testing.assert_series_equal(h3.loc[i, cols], hist.loc[i, cols], check_names=False)
 
@@ -106,8 +109,9 @@ def _base_with_targets(seed: int = 0, val_shift: tuple | None = None):
 def test_drift_inside_a_fold_uses_known_videos_and_the_fold_train_baseline():
     base, groups = _base_with_targets()
     assert groups["form"] == FORM_FEATURES
-    tr, va = make_chrono_cv_splits(base["author_id"], base["create_dt"], n_splits=3,
-                                   val_frac=0.15, embargo_days=14)[1]
+    tr, va = make_chrono_cv_splits(
+        base["author_id"], base["create_dt"], n_splits=3, val_frac=0.15, embargo_days=14
+    )[1]
     X_tr, X_va, sel = fold_feature_frames(base, groups, tr, va, **PARAMS)
     assert set(DRIFT_FEATURES) <= set(sel.features)
 
@@ -122,10 +126,15 @@ def test_drift_inside_a_fold_uses_known_videos_and_the_fold_train_baseline():
     checked = 0
     for k, row in enumerate(va):
         r = base.iloc[row]
-        known = base[(base["author_id"] == r["author_id"]) & (base["create_dt"] <= r["create_dt"] - LAG)]
+        known = base[
+            (base["author_id"] == r["author_id"]) & (base["create_dt"] <= r["create_dt"] - LAG)
+        ]
         if known.empty:
             continue
-        expected = known.sort_values("create_dt")["target_abs"].tail(10).median() - fold_base[r["author_id"]]
+        expected = (
+            known.sort_values("create_dt")["target_abs"].tail(10).median()
+            - fold_base[r["author_id"]]
+        )
         assert X_va["drift_med10"].iloc[k] == pytest.approx(expected, rel=1e-5, abs=1e-5)
         checked += 1
     assert checked > 0
