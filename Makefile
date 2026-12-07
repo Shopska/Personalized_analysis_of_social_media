@@ -12,6 +12,10 @@ else
     BIN    := $(VENV)/bin
 endif
 
+# Import the package from src/ even when the editable install's .pth file is skipped
+# (e.g. macOS marks it hidden inside an iCloud-synced folder and Python ignores it).
+export PYTHONPATH := $(CURDIR)/src
+
 .PHONY: setup reproduce test lint
 
 setup: ## Create .venv, install runtime+dev deps and this package, install pre-commit hooks
@@ -21,8 +25,9 @@ setup: ## Create .venv, install runtime+dev deps and this package, install pre-c
 	$(BIN)/python -m pip install -e .
 	$(BIN)/pre-commit install
 
-reproduce: ## data -> global baseline models -> evaluation
+reproduce: ## data -> chrono split + features -> tuned global models -> evaluation
 	$(BIN)/python scripts/download_data.py
+	$(BIN)/python -m creator_analytics build
 	$(BIN)/python -m creator_analytics train
 	$(BIN)/python -m creator_analytics evaluate
 

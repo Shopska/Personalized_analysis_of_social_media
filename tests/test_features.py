@@ -16,6 +16,7 @@ from creator_analytics.features import (
     add_vs_creator_features,
     build_features,
     count_prev_in_window,
+    creator_snapshots,
     describe_feature,
     follower_asof_join,
     hashtag_names,
@@ -108,7 +109,9 @@ def test_prepare_dataset_excludes_nonmonotonic_and_small_creators():
     )
     rows = [(f"v{i}", 14, 100) for i in range(9)] + [("v0", 21, 50)]
     engagement = pd.DataFrame(rows, columns=["video_id", "days_since_post", "play_count"])
-    df = prepare_dataset(videos, engagement, min_videos=3, test_size=0.34, seed=0)
+    df = prepare_dataset(
+        videos, engagement, min_videos=3, test_size=0.34, seed=0, split_method="random"
+    )
     assert "v0" not in set(df["video_id"])
     assert set(df["author_id"]) == {"a", "b"}
     assert set(df.loc[df["split"] == "test", "author_id"]) == {"a", "b"}
@@ -129,11 +132,49 @@ def test_creator_context_uses_snapshot_strictly_before_publish_day(videos, creat
     assert np.isclose(v1["followers_log"], np.log1p(1000.0))
 
 
-def test_creator_context_falls_back_to_same_day_snapshot(videos, creator_daily):
+def test_creator_context_has_no_same_day_fallback(videos, creator_daily):
     later = creator_daily[creator_daily["date"] >= "2024-07-01"]
     df, _ = add_creator_context_features(add_time_columns(videos), later)
     v1 = df[df["video_id"] == "v1"].iloc[0]
-    assert np.isclose(v1["followers_log"], np.log1p(5000.0))
+    assert np.isnan(v1["followers_log"])
+
+
+def test_no_snapshot_on_or_after_publish_day(videos, creator_daily):
+    df = add_time_columns(videos)
+    snap = creator_snapshots(df, creator_daily)
+    used = snap["snap_day"].notna()
+    assert used.any()
+    assert (snap.loc[used, "snap_day"] < df.loc[used, "create_day"]).all()
+    week = snap["snap_day_7d"].notna()
+    assert (
+        snap.loc[week, "snap_day_7d"] <= df.loc[week, "create_day"] - pd.Timedelta(days=7)
+    ).all()
+
+
+def test_no_snapshot_on_or_after_publish_day_random_calendar():
+    rng = np.random.default_rng(0)
+    days = pd.date_range("2024-06-01", "2024-08-31")
+    snaps = pd.DataFrame(
+        {
+            "author_id": rng.choice(["a", "b", "c"], 300),
+            "date": rng.choice(days.strftime("%Y-%m-%d"), 300),
+            "follower_count": rng.integers(1, 10_000, 300).astype(float),
+            "following_count": 1.0,
+            "total_favorited": 1,
+            "video_count": 1.0,
+        }
+    ).drop_duplicates(["author_id", "date"])
+    vids = pd.DataFrame(
+        {
+            "video_id": [f"v{i}" for i in range(500)],
+            "author_id": rng.choice(["a", "b", "c"], 500),
+            "create_day": pd.to_datetime(rng.choice(days.strftime("%Y-%m-%d"), 500)),
+        }
+    )
+    snap = creator_snapshots(vids, snaps)
+    used = snap["snap_day"].notna()
+    assert used.mean() > 0.5
+    assert (snap.loc[used, "snap_day"] < vids.loc[used, "create_day"]).all()
 
 
 def test_sound_history_uses_only_earlier_videos(videos):

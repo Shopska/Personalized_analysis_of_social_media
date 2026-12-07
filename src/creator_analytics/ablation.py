@@ -3,7 +3,7 @@
 Public API:
     build_group_map     – merge cat_* sub-groups from feature_spec
     build_combinations  – generate all ablation combinations (27 for B1 global RF)
-    cv_global_rf        – 5-fold CV for a global RF on a feature subset
+    cv_global_rf        – CV for a global RF on a feature subset (index or FoldData folds)
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 
 from creator_analytics.evaluate import compute_metrics, compute_per_creator_metrics
-from creator_analytics.models import make_cv_splits
+from creator_analytics.models import CVSpec, FoldData, fold_relative_target, make_cv_splits
 
 _CONTENT_KEYS = ["format", "description", "transcript", "emotions", "music", "hashtags", "cat_*"]
 _CONTEXT_KEYS = ["timing", "posting_history", "creator_context", "vs_creator"]
@@ -136,29 +136,51 @@ def _fold_metrics(y_vl: pd.Series, preds: np.ndarray, auth_vl: pd.Series) -> dic
 
 
 def cv_global_rf(
-    X_train: pd.DataFrame,
+    X_train: pd.DataFrame | None,
     y_train: pd.Series,
     auth_train: pd.Series,
-    features: list[str],
+    features: list[str] | list[list[str]],
     rf_params: dict,
     n_splits: int = 5,
     seed: int = 42,
+    cv: CVSpec | None = None,
+    target_abs: pd.Series | None = None,
 ) -> list[dict]:
-    """5-fold StratifiedKFold CV for a global RF on ``features``.
+    """CV for a global RF on ``features``; one metric dict per fold.
 
-    Returns list of 5 per-fold metric dicts (rmse, mae, spearman, median_creator_spearman).
-    Test data is never a parameter.
+    ``cv``: precomputed folds — index pairs into ``X_train`` (e.g.
+    :func:`make_chrono_cv_splits`) or :class:`FoldData` with per-fold fitted feature
+    matrices (then ``X_train`` is not used and ``features`` is one list per fold, since
+    generated columns can differ between folds). Default: ``n_splits`` random
+    StratifiedKFold folds by author. ``target_abs``: re-centre the relative target on
+    each fold's train rows. Test data is never a parameter.
     """
-    splits = make_cv_splits(auth_train, n_splits=n_splits, seed=seed)
+    splits = cv if cv is not None else make_cv_splits(auth_train, n_splits=n_splits, seed=seed)
     results = []
-    for train_idx, val_idx in splits:
+    for k, fold in enumerate(splits):
+        if isinstance(fold, FoldData):
+            feats = features[k]
+            train_idx, val_idx = fold.train_idx, fold.val_idx
+            X_tr, X_vl = fold.X_train[feats], fold.X_val[feats]
+        else:
+            feats = features
+            train_idx, val_idx = fold
+            X_tr = X_train.iloc[train_idx][feats]
+            X_vl = X_train.iloc[val_idx][feats]
+        y_fold = (
+            y_train
+            if target_abs is None
+            else pd.Series(
+                fold_relative_target(target_abs, auth_train, train_idx), index=y_train.index
+            )
+        )
         pipe = Pipeline(
             [
                 ("imp", SimpleImputer(strategy="median")),
                 ("rf", RandomForestRegressor(**rf_params, n_jobs=-1, random_state=seed)),
             ]
         )
-        pipe.fit(X_train.iloc[train_idx][features], y_train.iloc[train_idx])
-        preds = pipe.predict(X_train.iloc[val_idx][features])
-        results.append(_fold_metrics(y_train.iloc[val_idx], preds, auth_train.iloc[val_idx]))
+        pipe.fit(X_tr.to_numpy(), y_fold.iloc[train_idx].to_numpy())
+        preds = pipe.predict(X_vl.to_numpy())
+        results.append(_fold_metrics(y_fold.iloc[val_idx], preds, auth_train.iloc[val_idx]))
     return results

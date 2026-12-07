@@ -6,5 +6,19 @@
   "b2_xgb_cv_rmse": 0.9137,
   "b2_xgb_test_rmse": 0.9127,
   "c1_lgbm_test_rmse": 0.9104,
-  "c2_ridge_test_rmse": 0.9718
+  "c2_ridge_test_rmse": 0.9718,
+  "chrono_embargo/A1_zero_test_rmse": 1.0685872120118676,
+  "chrono_embargo/A2_creator_mean_test_rmse": 1.0328533585684831,
+  "chrono_embargo/B1_RF_test_rmse": 0.9981125297949863,
+  "chrono_embargo/B2_XGB_test_rmse": 1.0062052208764853,
+  "chrono_embargo/C1_global_LGBM_test_rmse": 1.008382891714004,
+  "chrono_embargo/A1_zero_test_spearman": NaN,
+  "chrono_embargo/A2_creator_mean_test_spearman": 0.06906352761516284,
+  "chrono_embargo/B1_RF_test_spearman": 0.25339951893017215,
+  "chrono_embargo/B2_XGB_test_spearman": 0.23308446983667744,
+  "chrono_embargo/C1_global_LGBM_test_spearman": 0.23077063071241288,
+  "chrono_embargo/A3_recent_median_test_rmse": 1.060466620153216,
+  "chrono_embargo/B1_RF_drift_test_rmse": 1.00894570900103,
+  "chrono_embargo/A3_recent_median_test_spearman": 0.22591909945072175,
+  "chrono_embargo/B1_RF_drift_test_spearman": 0.21367666694609722
 }
