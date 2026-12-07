@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 
 from creator_analytics.ablation import cv_global_rf
+from creator_analytics.models import FoldData
 
 # Everything derived from the six emotion scores. Matched against feature_spec groups
 # and feature names, so it works whatever survived the redundancy filter.
@@ -80,8 +81,8 @@ def emotion_features(spec: dict) -> list[str]:
 
 def cv_per_fold(
     train: pd.DataFrame,
-    features: list[str],
-    folds: list[tuple[np.ndarray, np.ndarray]],
+    features: list[str] | list[list[str]],
+    folds: list[tuple[np.ndarray, np.ndarray]] | list[FoldData],
     rf_params: dict,
     seed: int = 42,
     use_fold_target: bool = True,
@@ -91,13 +92,29 @@ def cv_per_fold(
     ``train`` holds the train rows only (``target_rel``, ``target_abs``, ``author_id``
     and the features). With ``use_fold_target`` the relative target is re-centred on
     each fold's train rows, as in the main pipeline.
+
+    ``folds`` are index pairs into ``train`` (features fitted once on all train), or
+    :class:`~creator_analytics.models.FoldData` with feature matrices refitted on each
+    fold's train part (``pipeline.cv_fold_data``). With ``FoldData``, ``features`` is
+    one list per fold, since generated columns can differ between folds.
     """
-    missing = [f for f in features if f not in train.columns]
-    if missing:
-        raise KeyError(f"Features not in the data: {missing[:10]}")
+    per_fold_data = bool(folds) and isinstance(folds[0], FoldData)
+    if per_fold_data:
+        if len(features) != len(folds) or not all(isinstance(f, list) for f in features):
+            raise ValueError("With FoldData folds, pass one feature list per fold")
+        for k, (fold, feats) in enumerate(zip(folds, features)):
+            missing = [f for f in feats if f not in fold.X_train.columns]
+            if missing:
+                raise KeyError(f"Fold {k + 1}: features not in the fold data: {missing[:10]}")
+        X, sizes = None, [(len(f.train_idx), len(f.val_idx)) for f in folds]
+    else:
+        missing = [f for f in features if f not in train.columns]
+        if missing:
+            raise KeyError(f"Features not in the data: {missing[:10]}")
+        X, sizes = train[features], [(len(tr), len(va)) for tr, va in folds]
     target_abs = train["target_abs"] if use_fold_target else None
     res = cv_global_rf(
-        train[features],
+        X,
         train["target_rel"],
         train["author_id"],
         features=features,
@@ -108,8 +125,8 @@ def cv_per_fold(
     )
     out = pd.DataFrame(res)
     out.insert(0, "fold", np.arange(1, len(out) + 1))
-    out.insert(1, "n_train", [len(tr) for tr, _ in folds])
-    out.insert(2, "n_val", [len(va) for _, va in folds])
+    out.insert(1, "n_train", [n for n, _ in sizes])
+    out.insert(2, "n_val", [n for _, n in sizes])
     return out
 
 
@@ -156,9 +173,10 @@ def _git_commit() -> str:
         return "unknown"
 
 
-def fold_signature(folds: list[tuple[np.ndarray, np.ndarray]]) -> list[list[int]]:
+def fold_signature(folds: list[tuple[np.ndarray, np.ndarray]] | list[FoldData]) -> list[list[int]]:
     """``[[n_train, n_val], …]`` — enough to notice that the folds changed."""
-    return [[int(len(tr)), int(len(va))] for tr, va in folds]
+    pairs = [(f.train_idx, f.val_idx) if isinstance(f, FoldData) else f for f in folds]
+    return [[int(len(tr)), int(len(va))] for tr, va in pairs]
 
 
 def save_baseline(

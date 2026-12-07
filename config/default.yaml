@@ -30,7 +30,7 @@ features:
   # Groups built but left out of the final feature set. emotions: removing the group
   # lowers chronological CV RMSE (notebook 09). Their columns are still computed, so
   # emotion_max_vs_creator (vs_creator) and dominant_emotion_* (cat_*) stay available.
-  # form / drift (creator's known history, notebook 10) are only in the "drift" set.
+  # form / drift (creator's known history, notebook 11) are only in the "drift" set.
   exclude_groups:
     - emotions
     - form
