@@ -1,41 +1,32 @@
 # Plan to the Final Defense
 
-## Where we are (midterm)
-
-Done: data loading and cleaning, EDA, target selection (relative target at day 14), feature engineering (106 features), global baseline models (RF, XGBoost, LightGBM, Ridge), model comparison, feature group ablation.
-
-Best global models reach test RMSE ≈ 0.91 and Spearman ≈ 0.32, beating the trivial baselines by ~0.09 RMSE. These global models are the **baseline** for the next stage.
-
-## Stages until the final defense
-
 Owners: **OK** = Olha Kaplysh, **AS** = Anastasiia Shopska.
 
-### Must-have
+## Status (December 2026)
 
-| # | Task | Owner | Done when |
-|---|---|---|---|
-| 1 | **Leakage audit of `creator_context`.** Check that account snapshots taken before publication are not affected by the video itself. Re-run the best model with and without this group. | OK | Written conclusion in a notebook; feature set fixed. |
-| 2 | **Final feature set.** Apply ablation results (e.g. drop `emotions`, which hurt test RMSE) and freeze the feature list. | OK | `feature_spec.json` updated; global baseline re-trained on it. |
-| 3 | **Per-creator models.** Train RF and XGBoost separately for each creator on that creator's train videos only. Use the same train/test split as the global model. | AS | Predictions for all creators on the test split. |
-| 4 | **Per-creator vs global comparison.** Per creator: RMSE and Spearman for both approaches; overall: share of creators where per-creator wins, paired significance test, results by creator size. | OK | Comparison notebook + table in README. |
-| 5 | **SHAP analysis.** Global SHAP vs per-creator SHAP: do the top factors differ between creators? Qualitative check on 5–10 creators of different niches. | OK + AS | Figures and conclusions in a notebook. |
-| 6 | **Final documentation.** README, slides, poster. | AS + OK | Files in `docs/`. |
+Chronological split with a 14-day embargo is the main protocol (NB08–09). Step 0 baseline: global RF without emotions (NB10). Drift features did not remove the per-creator bias (NB11), so we change the target.
 
-### Nice-to-have
+## New target
 
-| Task | Why it's optional |
-|---|---|
-| **Hybrid model** (global model + per-creator correction) | Useful if per-creator models overfit on small creators; only after task 4 shows where they fail. |
-| **LLM layer** turning SHAP output into plain-language advice | Improves presentation, but the core result is the SHAP analysis itself. |
-| **Updated Streamlit demo** on the final models | Good for the defense, not required by the research question. |
-| More hyperparameter tuning | Tree models are already within 0.002 RMSE of each other; expected gain is small. |
+`target_roll` = log1p(views at day 14) − median log1p(views at day 14) of the creator's last 10 videos published ≥ 14 days earlier. It shows how much better a video did than the creator's current typical video. `target_rel` stays in the config as a switch.
 
-## Risks and plan B
+## Fixed before running
 
-| Risk | Impact | What we do |
+- **Target:** N = 10, at least 5 known videos per video, 14-day gap.
+- **Success:** median per-creator |bias| on test at least halves vs `target_rel`, and the model beats predicting 0 in 4/4 CV folds.
+- **Comparison:** old and new targets on the same videos, errors in log-views.
+- **Reproducibility:** all runs in one environment; `n_estimators`, seed and folds fixed in the harness; the baseline is recomputed after any environment change (Colab vs local noise reaches 0.003 RMSE per fold).
+
+## Stages
+
+| # | Task | Owner |
 |---|---|---|
-| **Too few videos for some creators** (filter is ≥ 30 videos, so the smallest creators have ~24 training videos) | Per-creator models overfit | Simpler models (shallow trees, strong regularization); report results by creator size; raise the minimum threshold; hybrid model as plan B. |
-| **Per-creator models lose to the global model** | Main hypothesis not confirmed | Still a valid result. We report where and for whom personalization helps (e.g. only large creators) and use the hybrid approach. |
-| **`creator_context` features leak information** | Global results are overestimated | Task 1. If leakage is found, drop or rebuild the group and re-train all baselines. |
-| **Low R² (~0.15)** | Weak predictions look unconvincing | Focus on ranking quality (Spearman) and on explanations; compare against trivial baselines, not against an absolute bar. |
-| **Unstable SHAP for small creators** | Misleading advice | Show a stability warning for creators with few videos; check top-feature stability across bootstrap samples or seeds. |
+| 1 | Merge PR #3 (NB08–NB11) into `main`, delete stale branches | OK |
+| 2 | Fix the rules above | OK |
+| 3 | Rolling target, leakage test, NB12 old vs new | AS |
+| 4 | Step 0 baseline on the new target | AS |
+| 5 | Form/drift groups in the harness, re-run on the new target | AS |
+| 6 | New features: follower growth, sound/hashtag trends, hooks | OK |
+| 7 | Ablation, re-tune RF, `feature_spec.json` | OK |
+| 8 | Per-creator vs global, emotions in per-creator, SHAP | OK |
+| 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
