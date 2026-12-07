@@ -16,5 +16,9 @@
   "chrono_embargo/A2_creator_mean_test_spearman": 0.06906352761516284,
   "chrono_embargo/B1_RF_test_spearman": 0.25339951893017215,
   "chrono_embargo/B2_XGB_test_spearman": 0.23308446983667744,
-  "chrono_embargo/C1_global_LGBM_test_spearman": 0.23077063071241288
+  "chrono_embargo/C1_global_LGBM_test_spearman": 0.23077063071241288,
+  "chrono_embargo/A3_recent_median_test_rmse": 1.060466620153216,
+  "chrono_embargo/B1_RF_drift_test_rmse": 1.00894570900103,
+  "chrono_embargo/A3_recent_median_test_spearman": 0.22591909945072175,
+  "chrono_embargo/B1_RF_drift_test_spearman": 0.21367666694609722
 }
