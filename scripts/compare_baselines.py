@@ -100,19 +100,32 @@ def main() -> None:
         res = fe_eval.cv_per_fold(train, feats, folds, params, seed=seed)
         n_feats = len(feats) if prep == "global" else max(len(f) for f in feats)
         for _, r in res.iterrows():
-            rows.append({"features": feats_key, "preprocessing": prep, "trees": trees,
-                         "n_features": n_feats, "fold": int(r["fold"]), "rmse": r["rmse"]})
-        print(f"features {feats_key} | {prep:8s} | {trees} trees: CV RMSE "
-              f"{res['rmse'].mean():.4f}  folds {res['rmse'].round(4).tolist()}  "
-              f"({time.time() - t0:.0f}s)", flush=True)
+            rows.append(
+                {
+                    "features": feats_key,
+                    "preprocessing": prep,
+                    "trees": trees,
+                    "n_features": n_feats,
+                    "fold": int(r["fold"]),
+                    "rmse": r["rmse"],
+                }
+            )
+        print(
+            f"features {feats_key} | {prep:8s} | {trees} trees: CV RMSE "
+            f"{res['rmse'].mean():.4f}  folds {res['rmse'].round(4).tolist()}  "
+            f"({time.time() - t0:.0f}s)",
+            flush=True,
+        )
 
     out = pd.DataFrame(rows)
     out.to_csv("results/baseline_discrepancy.csv", index=False)
     means = out.groupby(list(FACTORS))["rmse"].mean().to_dict()
     olia_local = means[tuple(v[0] for v in FACTORS.values())]
     mine = means[tuple(v[1] for v in FACTORS.values())]
-    print(f"\nOlia's run in Colab: {olia['cv_rmse_mean']:.4f}; same config here: {olia_local:.4f} "
-          f"(environment {olia['cv_rmse_mean'] - olia_local:+.4f})")
+    print(
+        f"\nOlia's run in Colab: {olia['cv_rmse_mean']:.4f}; same config here: {olia_local:.4f} "
+        f"(environment {olia['cv_rmse_mean'] - olia_local:+.4f})"
+    )
     print(f"Mine here: {mine:.4f}; difference to Olia's config here: {mine - olia_local:+.4f}")
     for k, v in shapley(means).items():
         print(f"  {k:14s} {v:+.4f}")
