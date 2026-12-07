@@ -45,7 +45,10 @@ def _raw(n_creators: int = 4, per_creator: int = 30, seed: int = 0):
                         [{"hashtag_name": t_} for t_ in rng.choice(TAGS, rng.integers(0, 3))]
                     ),
                     "transcript": None,
-                    **{e: (np.nan if rng.random() < 0.1 else float(p)) for e, p in zip(EMOTIONS, emo)},
+                    **{
+                        e: (np.nan if rng.random() < 0.1 else float(p))
+                        for e, p in zip(EMOTIONS, emo)
+                    },
                     "topic": rng.choice(TOPICS),
                     "music_id": f"m{rng.integers(10)}",
                     "music_owner_id": "x",
@@ -57,7 +60,9 @@ def _raw(n_creators: int = 4, per_creator: int = 30, seed: int = 0):
             snaps.append(
                 {
                     "author_id": f"c{c}",
-                    "date": (pd.Timestamp("2024-06-01") + pd.Timedelta(days=d)).strftime("%Y-%m-%d"),
+                    "date": (pd.Timestamp("2024-06-01") + pd.Timedelta(days=d)).strftime(
+                        "%Y-%m-%d"
+                    ),
                     "follower_count": 1000.0 + 10 * d + c,
                     "following_count": 50.0,
                     "total_favorited": 100 + 5 * d,
@@ -76,8 +81,9 @@ def base():
 @pytest.fixture(scope="module")
 def fold(base):
     table, _ = base
-    folds = make_chrono_cv_splits(table["author_id"], table["create_dt"], n_splits=3,
-                                  val_frac=0.15, embargo_days=7)
+    folds = make_chrono_cv_splits(
+        table["author_id"], table["create_dt"], n_splits=3, val_frac=0.15, embargo_days=7
+    )
     return folds[1]
 
 
@@ -145,7 +151,9 @@ def test_fold_train_rows_match_a_full_fit_on_the_same_rows(base, fold):
 
 def test_exclude_groups_removes_group_but_keeps_derived_columns():
     videos, creator_daily = _raw()
-    _, sel, extra = build_feature_table(videos, creator_daily, exclude_groups=["emotions"], **PARAMS)
+    _, sel, extra = build_feature_table(
+        videos, creator_daily, exclude_groups=["emotions"], **PARAMS
+    )
     assert "emotions" not in sel.groups
     assert not set(EMOTIONS + ["emotion_max", "emotion_missing"]) & set(sel.features)
     assert "emotion_max_vs_creator" in sel.features
