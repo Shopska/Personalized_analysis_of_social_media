@@ -84,14 +84,25 @@ def fold_rmses(name: str, folds: list, seed: int, subsample_n: int = 50_000) -> 
                 X_tr, y_tr = X_tr[rows], y_tr[rows]
             pred = _rf_pipeline(PARAMS[name], seed).fit(X_tr, y_tr).predict(X_va)
         elif name == "B2_XGB":
-            mdl = XGBRegressor(**PARAMS[name], n_estimators=1500, tree_method="hist",
-                               early_stopping_rounds=50, eval_metric="rmse", random_state=seed)
+            mdl = XGBRegressor(
+                **PARAMS[name],
+                n_estimators=1500,
+                tree_method="hist",
+                early_stopping_rounds=50,
+                eval_metric="rmse",
+                random_state=seed,
+            )
             pred = mdl.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False).predict(X_va)
         else:
-            mdl = lgb.LGBMRegressor(**PARAMS[name], n_estimators=1500, random_state=seed,
-                                    verbose=-1)
-            mdl.fit(X_tr, y_tr, eval_set=[(X_va, y_va)],
-                    callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(-1)])
+            mdl = lgb.LGBMRegressor(
+                **PARAMS[name], n_estimators=1500, random_state=seed, verbose=-1
+            )
+            mdl.fit(
+                X_tr,
+                y_tr,
+                eval_set=[(X_va, y_va)],
+                callbacks=[lgb.early_stopping(50, verbose=False), lgb.log_evaluation(-1)],
+            )
             pred = mdl.predict(X_va)
         out.append(float(np.sqrt(np.mean((y_va - pred) ** 2))))
     return out
@@ -123,10 +134,18 @@ def main() -> None:
         for name in PARAMS:
             t0 = time.time()
             for k, r in enumerate(fold_rmses(name, arrays, seed)):
-                rows.append({"model": name, "variant": variant, "fold": k + 1, "rmse": r,
-                             "n_features_last_fold": n_feats})
-            mean = np.mean([r["rmse"] for r in rows if r["model"] == name and
-                            r["variant"] == variant])
+                rows.append(
+                    {
+                        "model": name,
+                        "variant": variant,
+                        "fold": k + 1,
+                        "rmse": r,
+                        "n_features_last_fold": n_feats,
+                    }
+                )
+            mean = np.mean(
+                [r["rmse"] for r in rows if r["model"] == name and r["variant"] == variant]
+            )
             print(f"{variant:22s} {name:15s} CV RMSE {mean:.4f}  ({time.time() - t0:.0f}s)")
 
     out = pd.DataFrame(rows)

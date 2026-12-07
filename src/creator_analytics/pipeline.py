@@ -48,12 +48,17 @@ from creator_analytics.targets import add_targets
 
 logger = logging.getLogger(__name__)
 
-# name in leaderboard / experiments log -> (model file, search function, n_iter config key)
+# name in leaderboard / experiments log ->
+#   (model file, search function, n_iter config key, feature set)
+# Feature set "main" = spec["features"]; any other name = config feature_sets.<name>.
 GLOBAL_MODELS = {
-    "B1_RF": ("B1_global_rf.joblib", search_random_forest, "n_iter_rf"),
-    "B2_XGB": ("B2_global_xgb.joblib", search_xgboost, "n_iter_xgb"),
-    "C1_global_LGBM": ("C1_global_lgbm.joblib", search_lightgbm, "n_iter_lgbm"),
+    "B1_RF": ("B1_global_rf.joblib", search_random_forest, "n_iter_rf", "main"),
+    "B2_XGB": ("B2_global_xgb.joblib", search_xgboost, "n_iter_xgb", "main"),
+    "C1_global_LGBM": ("C1_global_lgbm.joblib", search_lightgbm, "n_iter_lgbm", "main"),
+    "B1_RF_drift": ("B1_global_rf_drift.joblib", search_random_forest, "n_iter_rf", "drift"),
 }
+# trivial baselines, in leaderboard order
+BASELINES = ["A1_zero", "A2_creator_mean", "A3_recent_median"]
 
 
 def split_label(config: dict) -> str:
@@ -87,6 +92,21 @@ def feature_params(config: dict, exclude_groups: list[str] | None = None) -> dic
     }
 
 
+def set_exclude_groups(config: dict, feature_set: str) -> list[str]:
+    """``exclude_groups`` for a feature set: the main exclusions minus the set's groups."""
+    main = list(config["features"].get("exclude_groups") or [])
+    if feature_set == "main":
+        return main
+    added = set(config.get("feature_sets", {})[feature_set])
+    return [g for g in main if g not in added]
+
+
+def set_features(spec: dict, feature_set: str) -> list[str]:
+    if feature_set == "main":
+        return spec["features"]
+    return spec["feature_sets"][feature_set]["features"]
+
+
 def build_processed(config: dict) -> dict:
     """Raw tables -> split + targets + features -> ``data/processed``. Returns the spec."""
     raw, data_cfg = config["paths"]["raw_dir"], config["data"]
@@ -110,10 +130,25 @@ def build_processed(config: dict) -> dict:
     base, base_groups = fe.build_base_table(df, creator_daily, all_videos=videos)
     fe.save_base_table(base, base_groups, config["paths"]["processed_dir"])
     table, selection, extra = fe.fit_transform_features(base, base_groups, **feature_params(config))
+    sets = {
+        name: fe.select_features(
+            table,
+            {
+                g: c
+                for g, c in extra["all_groups"].items()
+                if g not in set_exclude_groups(config, name)
+            },
+            config["features"]["redundancy_threshold"],
+            list(config["features"].get("keep_priority") or []),
+        )
+        for name in config.get("feature_sets", {})
+    }
+    extra.pop("all_groups")
     spec = fe.save_feature_table(
         table,
         selection,
         config["paths"]["processed_dir"],
+        feature_sets=sets,
         spec_extra={
             "target_day": data_cfg["target_day"],
             "main_target": "target_rel",
@@ -177,6 +212,17 @@ def cv_fold_data(
     return folds
 
 
+def recent_known_median(config: dict, video_ids: pd.Series) -> np.ndarray:
+    """A3: median ``target_rel`` of the creator's last 10 known videos (0 without history).
+
+    Known = published at least 14 days earlier (``features.known_history``); the baseline
+    is the creator's train median, as in ``target_rel``.
+    """
+    base, _ = fe.load_base_table(config["paths"]["processed_dir"])
+    a3 = (base["known_med10"] - base["creator_baseline"]).fillna(0.0)
+    return video_ids.map(pd.Series(a3.to_numpy(), index=base["video_id"])).to_numpy(dtype=float)
+
+
 def cv_for_training(
     config: dict, train: pd.DataFrame, exclude_groups: list[str] | None = None
 ) -> list[FoldData] | list[tuple[np.ndarray, np.ndarray]]:
@@ -187,13 +233,17 @@ def cv_for_training(
 
 
 def train_models(config: dict) -> dict:
-    """Tune and fit B1 / B2 / C1 on the train split; save models and test predictions."""
+    """Tune and fit the global models on the train split; save models and test predictions.
+
+    Each model uses its feature set (``GLOBAL_MODELS``); CV folds are built once per set.
+    """
     data, spec = load_processed(config)
     feats = spec["features"]
     train = data[data["split"].eq("train")].reset_index(drop=True)
     test = data[data["split"].eq("test")].reset_index(drop=True)
-    X_train, y_train, auth_train = train[feats], train["target_rel"], train["author_id"]
-    folds = cv_for_training(config, train)
+    y_train, auth_train = train["target_rel"], train["author_id"]
+    fold_cache = {"main": cv_for_training(config, train)}
+    folds = fold_cache["main"]
     tune = config.get("tuning", {})
     target_abs = train["target_abs"] if config["cv"].get("method") == "chrono" else None
     logger.info(
@@ -215,12 +265,17 @@ def train_models(config: dict) -> dict:
     _, preds["A2_creator_mean"] = trivial_creator_mean(
         y_train, auth_train, test["target_rel"], test["author_id"]
     )
+    preds["A3_recent_median"] = recent_known_median(config, test["video_id"])
 
     info = {}
-    for name, (fname, search, n_iter_key) in GLOBAL_MODELS.items():
-        logger.info("Tuning %s …", name)
+    for name, (fname, search, n_iter_key, fset) in GLOBAL_MODELS.items():
+        if fset not in fold_cache:
+            fold_cache[fset] = cv_for_training(config, train, set_exclude_groups(config, fset))
+        feats = set_features(spec, fset)
+        X_train = train[feats]
+        logger.info("Tuning %s on %d features (%s) …", name, len(feats), fset)
         t0 = time.time()
-        kwargs = {"cv": folds, "target_abs": target_abs, "seed": config["seed"]}
+        kwargs = {"cv": fold_cache[fset], "target_abs": target_abs, "seed": config["seed"]}
         kwargs["n_iter"] = tune.get(n_iter_key, 15)
         if search is search_random_forest:
             kwargs["subsample_n"] = tune.get("rf_subsample_n", 50_000)
@@ -228,7 +283,13 @@ def train_models(config: dict) -> dict:
         elapsed = time.time() - t0
         model.save(out_dir / fname)
         preds[name] = model.predict(test[feats])
-        info[name] = {"cv_rmse": model.cv_rmse, "params": model.params, "train_time_s": elapsed}
+        info[name] = {
+            "cv_rmse": model.cv_rmse,
+            "params": model.params,
+            "train_time_s": elapsed,
+            "feature_set": fset,
+            "n_features": len(feats),
+        }
         logger.info("%s CV RMSE=%.4f  (%.0fs)  %s", name, model.cv_rmse, elapsed, model.params)
 
     path = predictions_path(config)
@@ -253,8 +314,8 @@ def evaluate_models(config: dict, today: str | None = None) -> pd.DataFrame:
     info_path = models_dir(config) / "training_info.json"
     info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
     y, auth = preds["y_true"], preds["author_id"]
-    names = ["A1_zero", "A2_creator_mean", *GLOBAL_MODELS]
-    n_feats = len(load_processed(config)[1]["features"])
+    names = [*BASELINES, *GLOBAL_MODELS]
+    spec = load_processed(config)[1]
 
     rows = []
     for name in names:
@@ -286,7 +347,12 @@ def evaluate_models(config: dict, today: str | None = None) -> pd.DataFrame:
             config["paths"]["experiments_log"],
             name=name,
             date=today,
-            features="none" if name.startswith("A") else f"{n_feats} global",
+            features=(
+                "none"
+                if name in BASELINES
+                else f"{len(set_features(spec, GLOBAL_MODELS[name][3]))} global"
+                + ("" if GLOBAL_MODELS[name][3] == "main" else f" ({GLOBAL_MODELS[name][3]})")
+            ),
             model=name,
             params=info.get(name, {}).get("params", {}),
             cv_rmse=info.get(name, {}).get("cv_rmse"),

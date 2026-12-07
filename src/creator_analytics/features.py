@@ -41,6 +41,13 @@ VS_CREATOR_BASE = [
     "emotion_max",
     "sound_prev_uses_log",
 ]
+# Known history: the creator's earlier videos whose day-14 outcome is already known when
+# the current video is published, i.e. published at least KNOWN_LAG_DAYS before it.
+KNOWN_LAG_DAYS = 14
+KNOWN_STATS = ["known_med10", "known_mean10", "known_med30", "known_last"]
+FORM_FEATURES = ["known_n_log", "days_since_known", "form_std10", "form_skew10", "form_slope10"]
+DRIFT_FEATURES = ["drift_med10", "drift_mean10", "drift_med30", "drift_last"]
+
 META_COLUMNS = [
     "video_id",
     "author_id",
@@ -102,6 +109,15 @@ FEATURE_DESCRIPTIONS: dict[str, str] = {
     "sound_prev_authors_log": "Earlier distinct creators using this sound, log1p",
     "sound_prev_7d_log": "Uses of this sound in the previous 7 days, log1p",
     "creator_reused_sound": "Creator has used this sound before (0/1)",
+    "known_n_log": "Creator's earlier videos with a known day-14 outcome, log1p",
+    "days_since_known": "Days since the creator's latest video with a known day-14 outcome",
+    "form_std10": "Spread (std) of the last 10 known outcomes of the creator",
+    "form_skew10": "Mean minus median of the last 10 known outcomes (hits vs flops)",
+    "form_slope10": "Trend of the last 10 known outcomes, per 30 days",
+    "drift_med10": "Median of the last 10 known outcomes vs the creator's train median",
+    "drift_mean10": "Mean of the last 10 known outcomes vs the creator's train median",
+    "drift_med30": "Median of the last 30 known outcomes vs the creator's train median",
+    "drift_last": "Latest known outcome vs the creator's train median",
 }
 
 
@@ -298,6 +314,110 @@ def add_creator_context_features(
         "follower_growth_7d",
     ]
     return out, cols
+
+
+def known_history(
+    df: pd.DataFrame,
+    lag_days: int = KNOWN_LAG_DAYS,
+    target_col: str = "target_abs",
+    author_col: str = "author_id",
+    time_col: str = "create_dt",
+) -> pd.DataFrame:
+    """Statistics of each video's *known* history, aligned with ``df.index``.
+
+    The known history of a video is the same creator's videos published at least
+    ``lag_days`` before it (``t_j <= t_i - lag_days``): only their day-14 outcome is
+    known when video ``i`` is published. Nothing else is used, whatever the split.
+    Videos without a target are skipped. Returns the raw (absolute) statistics
+    ``known_med10 / known_mean10 / known_med30 / known_last``, the form features and
+    ``known_last_dt`` (publish time of the latest video used; for tests and audits).
+    """
+    lag = pd.Timedelta(days=lag_days)
+    out = pd.DataFrame(index=df.index, dtype=float)
+    cols = KNOWN_STATS + FORM_FEATURES
+    for c in cols:
+        out[c] = np.nan
+    out["known_last_dt"] = pd.NaT
+    t_days = (df[time_col] - pd.Timestamp("1970-01-01")) / pd.Timedelta(days=1)
+
+    hist_all = df.loc[df[target_col].notna(), [author_col, time_col, target_col]]
+    hist_all = hist_all.assign(_t=t_days.loc[hist_all.index])
+    hist_by_author = {
+        a: g.sort_values(time_col, kind="stable") for a, g in hist_all.groupby(author_col)
+    }
+    for author, idx in df.groupby(author_col).groups.items():
+        cur_t = df.loc[idx, time_col]
+        h = hist_by_author.get(author)
+        if h is None or h.empty:
+            out.loc[idx, "known_n_log"] = 0.0
+            continue
+        y = h[target_col].reset_index(drop=True)
+        tt = h["_t"].reset_index(drop=True)
+        roll = {
+            "known_med10": y.rolling(10, min_periods=1).median(),
+            "known_mean10": y.rolling(10, min_periods=1).mean(),
+            "known_med30": y.rolling(30, min_periods=1).median(),
+            "known_last": y,
+            "form_std10": y.rolling(10, min_periods=2).std(ddof=0),
+        }
+        roll["form_skew10"] = roll["known_mean10"] - roll["known_med10"]
+        m_t = tt.rolling(10, min_periods=3).mean()
+        m_y = y.rolling(10, min_periods=3).mean()
+        m_ty = (tt * y).rolling(10, min_periods=3).mean()
+        var_t = (tt * tt).rolling(10, min_periods=3).mean() - m_t**2
+        roll["form_slope10"] = ((m_ty - m_t * m_y) / var_t.where(var_t > 1e-9)) * 30
+
+        # number of known videos = position of the last one with t_j <= t_i - lag, + 1
+        k = np.searchsorted(h[time_col].to_numpy(), (cur_t - lag).to_numpy(), side="right")
+        has = k > 0
+        pos = np.where(has, k - 1, 0)
+        rows = np.asarray(idx)
+        out.loc[rows, "known_n_log"] = np.log1p(k)
+        for c, series in roll.items():
+            vals = series.to_numpy()[pos]
+            out.loc[rows, c] = np.where(has, vals, np.nan)
+        last_dt = h[time_col].to_numpy()[pos]
+        out.loc[rows[has], "known_last_dt"] = last_dt[has]
+        out.loc[rows, "days_since_known"] = np.where(
+            has, (cur_t.to_numpy() - last_dt) / np.timedelta64(1, "D"), np.nan
+        )
+    out["known_last_dt"] = pd.to_datetime(out["known_last_dt"])
+    return out
+
+
+def add_form_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Known-history statistics (fit-free); also keeps the raw ``known_*`` helper columns.
+
+    The raw levels (``known_med10`` …) are not features: they become drift features
+    once the creator baseline is subtracted (:func:`add_drift_features`, fitted).
+    """
+    out = df.copy()
+    hist = known_history(out)
+    for c in KNOWN_STATS + FORM_FEATURES + ["known_last_dt"]:
+        out[c] = hist[c]
+    return out, list(FORM_FEATURES)
+
+
+def add_drift_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Known-history levels minus the creator's baseline (median ``target_abs`` on train).
+
+    The baseline is the one ``target_rel`` uses, fitted on the train rows only (inside
+    a CV fold: the fold's train part), so ``drift_med10`` is the median ``target_rel``
+    of the creator's last 10 known videos.
+    """
+    out = df.copy()
+    base = creator_baseline(out)
+    for stat, name in zip(KNOWN_STATS, DRIFT_FEATURES):
+        out[name] = out[stat] - base
+    return out, list(DRIFT_FEATURES)
+
+
+def creator_baseline(df: pd.DataFrame, target_col: str = "target_abs") -> pd.Series:
+    """Creator median of ``target_col`` over train rows (global train median if none)."""
+    train = _train_mask(df)
+    med = df.loc[train].groupby("author_id")[target_col].median()
+    glob = float(df.loc[train, target_col].median())
+    return df["author_id"].map(med).fillna(glob).astype(float)
 
 
 def add_description_features(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
@@ -525,6 +645,7 @@ def select_features(
 
 # Columns the fitted steps (:func:`fit_transform_features`) read from the base table.
 BASE_EXTRA_COLUMNS = EMOTIONS + ["hashtag_list", "ratio", "topic", "music_source"]
+KNOWN_EXTRA_COLUMNS = KNOWN_STATS + ["known_last_dt"]
 # Group order of the feature table (and of the redundancy filter, see select_features).
 GROUP_ORDER = [
     "format",
@@ -559,6 +680,8 @@ def build_base_table(
     out, groups["description"] = add_description_features(out)
     out, groups["transcript"] = add_transcript_features(out)
     out, groups["music"] = add_music_features(out, all_videos)
+    if "target_abs" in out.columns:
+        out, groups["form"] = add_form_features(out)
     return out, groups
 
 
@@ -582,6 +705,8 @@ def fit_transform_features(
     groups = {g: list(cols) for g, cols in base_groups.items()}
     out, groups["emotions"] = add_emotion_features(base)
     out, groups["hashtags"], hashtag_map = add_hashtag_features(out, top_n_hashtags)
+    if "form" in groups:
+        out, groups["drift"] = add_drift_features(out)
     # keep the historical group order: it decides which feature of a redundant pair stays
     order = [g for g in GROUP_ORDER if g in groups] + [g for g in groups if g not in GROUP_ORDER]
     groups = {g: groups[g] for g in order}
@@ -595,6 +720,7 @@ def fit_transform_features(
         "top_hashtags": hashtag_map,
         "categorical_levels": levels,
         "excluded_groups": sorted(set(exclude_groups) & set(groups)),
+        "all_groups": groups,  # before exclusion (for alternative feature sets)
     }
     return out, selection, extra
 
@@ -673,16 +799,20 @@ def save_feature_table(
     selection: FeatureSelection,
     processed_dir: str | Path,
     spec_extra: dict | None = None,
+    feature_sets: dict[str, FeatureSelection] | None = None,
 ) -> dict:
     """Write ``features.parquet``, ``dataset_index.parquet`` and ``feature_spec.json``.
 
-    ``features.parquet`` holds ``video_id`` + features only; ``dataset_index.parquet``
-    holds ids, split and targets. Returns the spec dict.
+    ``features.parquet`` holds ``video_id`` + features only (the main set plus the
+    columns of any extra ``feature_sets``, listed in the spec under ``feature_sets``);
+    ``dataset_index.parquet`` holds ids, split and targets. Returns the spec dict.
     """
     out_dir = Path(processed_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     meta = [c for c in META_COLUMNS if c in df.columns]
-    df[["video_id"] + selection.features].to_parquet(out_dir / "features.parquet", index=False)
+    sets = feature_sets or {}
+    cols = list(dict.fromkeys(selection.features + [c for s in sets.values() for c in s.features]))
+    df[["video_id"] + cols].to_parquet(out_dir / "features.parquet", index=False)
     df[meta].to_parquet(out_dir / "dataset_index.parquet", index=False)
     spec = {
         "features": selection.features,
@@ -691,6 +821,9 @@ def save_feature_table(
         "dropped_redundant": selection.redundant,
         "n_videos": int(len(df)),
         "n_creators": int(df["author_id"].nunique()),
+        "feature_sets": {
+            name: {"features": s.features, "groups": s.groups} for name, s in sets.items()
+        },
         **(spec_extra or {}),
     }
     with open(out_dir / "feature_spec.json", "w", encoding="utf-8") as f:
@@ -706,6 +839,7 @@ def save_base_table(
     out_dir.mkdir(parents=True, exist_ok=True)
     cols = [c for c in META_COLUMNS if c in base.columns]
     cols += [c for g in base_groups.values() for c in g] + BASE_EXTRA_COLUMNS
+    cols += [c for c in KNOWN_EXTRA_COLUMNS if c in base.columns]
     base[list(dict.fromkeys(cols))].to_parquet(out_dir / "base_features.parquet", index=False)
     with open(out_dir / "base_groups.json", "w", encoding="utf-8") as f:
         json.dump(base_groups, f, indent=2)
