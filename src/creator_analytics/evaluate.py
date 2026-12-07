@@ -216,11 +216,16 @@ def log_experiment(
     train_time_s: float | None = None,
     comparison: dict | None = None,
     comment: str = "",
+    split: str | None = None,
 ) -> None:
     """Append one row to results/experiments.md.
 
     comparison: output of paired_comparison() — adds win_rate, p_value, CI columns.
+    split: how train/test were split (``chrono_embargo``, ``random``, …). A row is
+    skipped if the same (name, split, model, features) is already logged, so re-running
+    is idempotent while a new feature set adds a row and keeps the old one as history.
     """
+    split_str = split or "n/a"
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     params_str = (
@@ -239,7 +244,7 @@ def log_experiment(
     )
 
     line = (
-        f"| {date} | {name} | {model} | {features} | `{params_str}` "
+        f"| {date} | {name} | {split_str} | {model} | {features} | `{params_str}` "
         f"| {cv_str} "
         f"| {test_metrics.get('rmse', 'n/a'):.4f} "
         f"| {test_metrics.get('r2', 'n/a'):.4f} "
@@ -248,10 +253,10 @@ def log_experiment(
     )
     table_header = (
         "# Experiments Log\n\n"
-        "| Date | Name | Model | Features | Params (truncated) "
+        "| Date | Name | Split | Model | Features | Params (truncated) "
         "| CV RMSE | Test RMSE | Test R² | Test Spearman "
         "| Train time | Win rate | p-value | 95% CI RMSE diff | Comment |\n"
-        "|------|------|-------|----------|--------------------|"
+        "|------|------|-------|-------|----------|--------------------|"
         "---------|-----------|---------|---------------|"
         "------------|----------|---------|------------------|---------|"
         "\n"
@@ -260,10 +265,31 @@ def log_experiment(
         path.write_text(table_header + line, encoding="utf-8")
     else:
         existing = path.read_text(encoding="utf-8")
-        if f"| {name} |" in existing:
-            return  # idempotent: skip if name already logged
+        if f"| {name} | {split_str} | {model} | {features} |" in existing:
+            return  # idempotent: skip if this name / split / feature set is already logged
         with open(path, "a", encoding="utf-8") as f:
             f.write(line)
+
+
+def update_leaderboard(path: str | Path, board: pd.DataFrame) -> pd.DataFrame:
+    """Replace the rows of ``board``'s split(s) in the leaderboard CSV; keep the others.
+
+    Rows of an old leaderboard without a ``split`` column are marked ``random``.
+    """
+    path = Path(path)
+    if path.exists():
+        old = pd.read_csv(path)
+        if "split" not in old.columns:
+            old.insert(0, "split", "random")
+        old = old[~old["split"].isin(board["split"].unique())]
+        out = pd.concat([old, board], ignore_index=True)
+    else:
+        out = board.copy()
+    cols = ["split"] + [c for c in out.columns if c != "split"]
+    out = out[cols].sort_values(["split", "rank"], kind="stable").reset_index(drop=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(path, index=False)
+    return out
 
 
 def save_metrics(metrics: dict, path: str | Path) -> None:
@@ -274,4 +300,4 @@ def save_metrics(metrics: dict, path: str | Path) -> None:
     if path.exists():
         existing = json.loads(path.read_text(encoding="utf-8"))
     existing.update(metrics)
-    path.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps(existing, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

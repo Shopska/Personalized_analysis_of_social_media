@@ -1,0 +1,212 @@
+"""Feature-engineering experiments on the chronological CV (see creator_analytics.fe_eval).
+
+Step 0 — new reference point (global RF without emotion features):
+
+    python scripts/run_fe_eval.py baseline
+
+    Scores the baseline on the 4 chrono CV folds, saves results/fe_baseline.json and
+    logs it to results/fe_experiments.csv. Also scores the full feature set (with
+    emotions) as a reference and prints the fold-by-fold Δ, so you can see that
+    dropping emotions is not worse in any fold (skip with --no-reference).
+
+Later steps — compare a candidate with the saved baseline:
+
+    python scripts/run_fe_eval.py candidate --step 1 --add-group creator_form
+    python scripts/run_fe_eval.py candidate --step 4 --drop-group music
+
+    A candidate = baseline features + groups from feature_spec.json (--add-group) or
+    minus groups (--drop-group). Verdict "better" = ΔRMSE < 0 in every fold.
+
+Needs data/processed built on this branch (python -m creator_analytics build).
+Run from the project root.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+os.chdir(ROOT)
+sys.path.insert(0, str(ROOT / "src"))
+
+from creator_analytics import fe_eval  # noqa: E402
+from creator_analytics import features as fe  # noqa: E402
+from creator_analytics.config import load_config  # noqa: E402
+from creator_analytics.pipeline import cv_folds_for  # noqa: E402
+
+
+def load(cfg: dict):
+    data, spec = fe.load_feature_table(cfg["paths"]["processed_dir"])
+    if spec.get("split", {}).get("method") != cfg["split"]["method"]:
+        sys.exit(
+            f"data/processed was built with split={spec.get('split')}, config says "
+            f"{cfg['split']['method']}. Re-run `python -m creator_analytics build`."
+        )
+    train = data[data["split"].eq("train")].reset_index(drop=True)
+    folds = cv_folds_for(cfg, train)
+    return train, spec, folds
+
+
+def run_cv(train, feats, folds, ev, seed, label):
+    t0 = time.time()
+    res = fe_eval.cv_per_fold(train, feats, folds, ev["rf_params"], seed=seed)
+    print(
+        f"  {label:28s} {len(feats):3d} feats  CV RMSE {res['rmse'].mean():.4f}  "
+        f"folds {res['rmse'].round(4).tolist()}  ({time.time() - t0:.0f}s)"
+    )
+    return res
+
+
+def print_cmp(cmp: dict, label: str):
+    print(
+        f"  Δ {label}: per fold {[round(x, 4) for x in cmp['delta_per_fold']]}  "
+        f"mean {cmp['delta_mean']:+.4f}  better in {cmp['n_folds_better']}/{cmp['n_folds']}"
+        f"  → {cmp['verdict']}"
+    )
+
+
+def cmd_baseline(cfg: dict, args) -> None:
+    ev, seed = cfg["fe_eval"], cfg["seed"]
+    train, spec, folds = load(cfg)
+    feats, dropped = fe_eval.resolve_features(
+        spec,
+        exclude_groups=[g for g in ev["exclude_groups"] if g in spec["groups"]],
+        exclude_features=ev.get("exclude_features", []),
+        exclude_prefixes=ev.get("exclude_prefixes", []),
+    )
+    left = set(fe_eval.emotion_features(spec)) & set(feats)
+    if left:
+        sys.exit(f"Emotion features left in the baseline: {sorted(left)}")
+
+    print(f"Train rows {len(train):,} | creators {train['author_id'].nunique()} | folds:")
+    for i, (n_tr, n_va) in enumerate(fe_eval.fold_signature(folds), 1):
+        print(f"  fold {i}: train {n_tr:,}  val {n_va:,}")
+    print(f"Spec features {len(spec['features'])}; dropped ({len(dropped)}): {dropped}")
+
+    base = run_cv(train, feats, folds, ev, seed, ev["baseline_name"])
+    extra = {}
+    if not args.no_reference:
+        ref = run_cv(train, spec["features"], folds, ev, seed, "reference: all features")
+        cmp = fe_eval.compare_folds(ref["rmse"], base["rmse"])
+        print_cmp(cmp, "no-emotions − all")
+        extra["reference_all_features"] = {
+            "n_features": len(spec["features"]),
+            "cv_rmse_per_fold": ref["rmse"].round(6).tolist(),
+            "cv_rmse_mean": float(ref["rmse"].mean()),
+            "delta_no_emotions_vs_all": cmp,
+        }
+        fe_eval.append_log(
+            ev["log_path"],
+            {
+                "step": 0,
+                "name": "S0_ref_all_features",
+                "vs": "",
+                "n_features": len(spec["features"]),
+                "cv_rmse_mean": float(ref["rmse"].mean()),
+                "cv_spearman_mean": float(ref["spearman"].mean()),
+                "cv_median_creator_spearman_mean": float(ref["median_creator_spearman"].mean()),
+                "rmse_per_fold": ref["rmse"].tolist(),
+                "comment": "reference: chrono-split feature set incl. emotions",
+            },
+        )
+
+    payload = fe_eval.save_baseline(
+        ev["baseline_path"],
+        ev["baseline_name"],
+        feats,
+        dropped,
+        base,
+        ev["rf_params"],
+        folds,
+        extra,
+    )
+    fe_eval.append_log(
+        ev["log_path"],
+        {
+            "step": 0,
+            "name": ev["baseline_name"],
+            "vs": "S0_ref_all_features" if extra else "",
+            "n_features": len(feats),
+            "cv_rmse_mean": payload["cv_rmse_mean"],
+            "cv_spearman_mean": payload["cv_spearman_mean"],
+            "cv_median_creator_spearman_mean": payload["cv_median_creator_spearman_mean"],
+            "rmse_per_fold": base["rmse"].tolist(),
+            **(
+                {
+                    k: extra["reference_all_features"]["delta_no_emotions_vs_all"][k]
+                    for k in ("delta_per_fold", "delta_mean", "n_folds_better", "verdict")
+                }
+                if extra
+                else {}
+            ),
+            "comment": "step 0 baseline: global RF without emotion features",
+        },
+    )
+    print(f"\nSaved {ev['baseline_path']} and appended to {ev['log_path']}")
+
+
+def cmd_candidate(cfg: dict, args) -> None:
+    ev, seed = cfg["fe_eval"], cfg["seed"]
+    train, spec, folds = load(cfg)
+    baseline = fe_eval.load_baseline(ev["baseline_path"])
+    fe_eval.check_same_folds(baseline, folds)
+
+    feats = list(baseline["features"])
+    for g in args.add_group:
+        if g not in spec["groups"]:
+            sys.exit(f"Group {g!r} not in feature_spec.json; known: {sorted(spec['groups'])}")
+        feats += [f for f in spec["groups"][g] if f not in feats]
+    for g in args.drop_group:
+        drop = set(spec["groups"].get(g, []))
+        if not drop:
+            sys.exit(f"Group {g!r} not in feature_spec.json")
+        feats = [f for f in feats if f not in drop]
+    name = args.name or "+".join(
+        [f"+{g}" for g in args.add_group] + [f"-{g}" for g in args.drop_group]
+    )
+
+    print(f"Baseline {baseline['name']}: CV RMSE {baseline['cv_rmse_mean']:.4f}")
+    res = run_cv(train, feats, folds, ev, seed, name)
+    cmp = fe_eval.compare_folds(baseline["cv_rmse_per_fold"], res["rmse"])
+    print_cmp(cmp, f"{name} − baseline")
+    fe_eval.append_log(
+        ev["log_path"],
+        {
+            "step": args.step,
+            "name": name,
+            "vs": baseline["name"],
+            "n_features": len(feats),
+            "cv_rmse_mean": float(res["rmse"].mean()),
+            "cv_spearman_mean": float(res["spearman"].mean()),
+            "cv_median_creator_spearman_mean": float(res["median_creator_spearman"].mean()),
+            "rmse_per_fold": res["rmse"].tolist(),
+            **{k: cmp[k] for k in ("delta_per_fold", "delta_mean", "n_folds_better", "verdict")},
+            "comment": args.comment,
+        },
+    )
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--config", default="config/default.yaml")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("baseline", help="step 0: score and save the no-emotions RF baseline")
+    b.add_argument("--no-reference", action="store_true", help="skip the all-features run")
+    c = sub.add_parser("candidate", help="compare a feature set with the saved baseline")
+    c.add_argument("--step", type=int, required=True)
+    c.add_argument("--add-group", action="append", default=[])
+    c.add_argument("--drop-group", action="append", default=[])
+    c.add_argument("--name", default="")
+    c.add_argument("--comment", default="")
+    args = p.parse_args()
+
+    cfg = load_config(args.config)
+    {"baseline": cmd_baseline, "candidate": cmd_candidate}[args.cmd](cfg, args)
+
+
+if __name__ == "__main__":
+    main()

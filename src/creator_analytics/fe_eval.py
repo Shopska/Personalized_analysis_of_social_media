@@ -1,0 +1,266 @@
+"""Feature-engineering experiments on the chronological CV (plan step 0 onwards).
+
+Protocol (agreed before the per-creator models):
+
+- every candidate is scored with the **same** global RF (fixed params from
+  ``config.fe_eval.rf_params``) on the **same** chronological CV folds with embargo
+  (:func:`creator_analytics.pipeline.cv_folds_for`); the relative target is re-centred
+  on each fold's train rows;
+- a candidate is compared with the saved baseline **fold by fold**: a feature group is
+  kept only if ΔRMSE has the same sign in every fold (all folds better);
+- the baseline (step 0) is the global RF **without emotion features**: emotions are no
+  longer used in the global model (they are to be tried again in per-creator models).
+
+The test split is never touched here: all choices are made on CV only.
+
+Public API:
+    resolve_features   – spec features minus excluded groups / features
+    cv_per_fold        – per-fold CV metrics of the fixed RF on a feature list
+    compare_folds      – fold-by-fold Δ vs the baseline and a verdict
+    save_baseline / load_baseline / check_same_folds
+    append_log         – one row per experiment in ``results/fe_experiments.csv``
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import subprocess
+from pathlib import Path
+from typing import Iterable
+
+import numpy as np
+import pandas as pd
+
+from creator_analytics.ablation import cv_global_rf
+from creator_analytics.models import FoldData
+
+# Everything derived from the six emotion scores. Matched against feature_spec groups
+# and feature names, so it works whatever survived the redundancy filter.
+EMOTION_GROUPS = ("emotions", "cat_dominant_emotion")
+EMOTION_FEATURE_PREFIXES = ("emotion_", "dominant_emotion")
+
+
+# ── Feature lists ─────────────────────────────────────────────────────────────
+
+
+def resolve_features(
+    spec: dict,
+    exclude_groups: Iterable[str] = (),
+    exclude_features: Iterable[str] = (),
+    exclude_prefixes: Iterable[str] = (),
+) -> tuple[list[str], list[str]]:
+    """Return ``(kept, dropped)``: spec features without the excluded groups/names.
+
+    Unknown group names raise, so a typo in the config can't silently keep a group.
+    Order of ``spec["features"]`` is preserved (the RF is order-sensitive via seeds).
+    """
+    groups = spec["groups"]
+    unknown = [g for g in exclude_groups if g not in groups]
+    if unknown:
+        raise KeyError(f"Unknown feature groups {unknown}; known: {sorted(groups)}")
+    drop = {f for g in exclude_groups for f in groups[g]}
+    drop |= set(exclude_features)
+    prefixes = tuple(exclude_prefixes)
+    if prefixes:
+        drop |= {f for f in spec["features"] if f.startswith(prefixes)}
+    kept = [f for f in spec["features"] if f not in drop]
+    dropped = [f for f in spec["features"] if f in drop]
+    return kept, dropped
+
+
+def emotion_features(spec: dict) -> list[str]:
+    """All emotion-derived features present in the spec (for checks and reports)."""
+    groups = [g for g in EMOTION_GROUPS if g in spec["groups"]]
+    _, dropped = resolve_features(spec, groups, exclude_prefixes=EMOTION_FEATURE_PREFIXES)
+    return dropped
+
+
+# ── CV ────────────────────────────────────────────────────────────────────────
+
+
+def cv_per_fold(
+    train: pd.DataFrame,
+    features: list[str] | list[list[str]],
+    folds: list[tuple[np.ndarray, np.ndarray]] | list[FoldData],
+    rf_params: dict,
+    seed: int = 42,
+    use_fold_target: bool = True,
+) -> pd.DataFrame:
+    """Per-fold CV metrics of the fixed global RF on ``features``.
+
+    ``train`` holds the train rows only (``target_rel``, ``target_abs``, ``author_id``
+    and the features). With ``use_fold_target`` the relative target is re-centred on
+    each fold's train rows, as in the main pipeline.
+
+    ``folds`` are index pairs into ``train`` (features fitted once on all train), or
+    :class:`~creator_analytics.models.FoldData` with feature matrices refitted on each
+    fold's train part (``pipeline.cv_fold_data``). With ``FoldData``, ``features`` is
+    one list per fold, since generated columns can differ between folds.
+    """
+    per_fold_data = bool(folds) and isinstance(folds[0], FoldData)
+    if per_fold_data:
+        if len(features) != len(folds) or not all(isinstance(f, list) for f in features):
+            raise ValueError("With FoldData folds, pass one feature list per fold")
+        for k, (fold, feats) in enumerate(zip(folds, features)):
+            missing = [f for f in feats if f not in fold.X_train.columns]
+            if missing:
+                raise KeyError(f"Fold {k + 1}: features not in the fold data: {missing[:10]}")
+        X, sizes = None, [(len(f.train_idx), len(f.val_idx)) for f in folds]
+    else:
+        missing = [f for f in features if f not in train.columns]
+        if missing:
+            raise KeyError(f"Features not in the data: {missing[:10]}")
+        X, sizes = train[features], [(len(tr), len(va)) for tr, va in folds]
+    target_abs = train["target_abs"] if use_fold_target else None
+    res = cv_global_rf(
+        X,
+        train["target_rel"],
+        train["author_id"],
+        features=features,
+        rf_params=rf_params,
+        seed=seed,
+        cv=folds,
+        target_abs=target_abs,
+    )
+    out = pd.DataFrame(res)
+    out.insert(0, "fold", np.arange(1, len(out) + 1))
+    out.insert(1, "n_train", [n for n, _ in sizes])
+    out.insert(2, "n_val", [n for _, n in sizes])
+    return out
+
+
+# ── Comparison ────────────────────────────────────────────────────────────────
+
+
+def compare_folds(base_rmse: Iterable[float], cand_rmse: Iterable[float]) -> dict:
+    """Fold-by-fold ΔRMSE = candidate − baseline (negative = candidate better).
+
+    Verdict:
+        ``better`` – Δ < 0 in every fold  → keep the group
+        ``worse``  – Δ > 0 in every fold  → drop the group
+        ``mixed``  – signs differ          → no consistent effect, drop (simpler model)
+    """
+    b = np.asarray(list(base_rmse), dtype=float)
+    c = np.asarray(list(cand_rmse), dtype=float)
+    if b.shape != c.shape or b.size == 0:
+        raise ValueError(f"Fold counts differ: baseline {b.size}, candidate {c.size}")
+    d = c - b
+    if np.all(d < 0):
+        verdict = "better"
+    elif np.all(d > 0):
+        verdict = "worse"
+    else:
+        verdict = "mixed"
+    return {
+        "delta_per_fold": d.round(6).tolist(),
+        "delta_mean": float(d.mean()),
+        "n_folds_better": int((d < 0).sum()),
+        "n_folds": int(d.size),
+        "verdict": verdict,
+    }
+
+
+# ── Baseline persistence ──────────────────────────────────────────────────────
+
+
+def _git_commit() -> str:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except Exception:  # noqa: BLE001 — not a git checkout (e.g. a zip in Colab)
+        return "unknown"
+
+
+def fold_signature(folds: list[tuple[np.ndarray, np.ndarray]] | list[FoldData]) -> list[list[int]]:
+    """``[[n_train, n_val], …]`` — enough to notice that the folds changed."""
+    pairs = [(f.train_idx, f.val_idx) if isinstance(f, FoldData) else f for f in folds]
+    return [[int(len(tr)), int(len(va))] for tr, va in pairs]
+
+
+def save_baseline(
+    path: str | Path,
+    name: str,
+    features: list[str],
+    dropped: list[str],
+    per_fold: pd.DataFrame,
+    rf_params: dict,
+    folds: list[tuple[np.ndarray, np.ndarray]],
+    extra: dict | None = None,
+) -> dict:
+    payload = {
+        "name": name,
+        "date": datetime.date.today().isoformat(),
+        "git_commit": _git_commit(),
+        "n_features": len(features),
+        "features": features,
+        "dropped": dropped,
+        "rf_params": rf_params,
+        "folds": fold_signature(folds),
+        "cv_rmse_per_fold": per_fold["rmse"].round(6).tolist(),
+        "cv_rmse_mean": float(per_fold["rmse"].mean()),
+        "cv_spearman_mean": float(per_fold["spearman"].mean()),
+        "cv_median_creator_spearman_mean": float(per_fold["median_creator_spearman"].mean()),
+        "per_fold": per_fold.round(6).to_dict(orient="records"),
+        **(extra or {}),
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return payload
+
+
+def load_baseline(path: str | Path) -> dict:
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found — run `python scripts/run_fe_eval.py baseline`")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def check_same_folds(baseline: dict, folds: list[tuple[np.ndarray, np.ndarray]]) -> None:
+    """Raise if the current folds differ from the baseline's (data or config changed)."""
+    now = fold_signature(folds)
+    if now != baseline["folds"]:
+        raise RuntimeError(
+            "CV folds differ from the saved baseline "
+            f"(baseline {baseline['folds']}, now {now}). The processed data or the CV "
+            "config changed: re-run the baseline before comparing."
+        )
+
+
+# ── Log ───────────────────────────────────────────────────────────────────────
+
+LOG_COLUMNS = [
+    "date",
+    "step",
+    "name",
+    "vs",
+    "n_features",
+    "cv_rmse_mean",
+    "cv_spearman_mean",
+    "cv_median_creator_spearman_mean",
+    "rmse_per_fold",
+    "delta_per_fold",
+    "delta_mean",
+    "n_folds_better",
+    "verdict",
+    "git_commit",
+    "comment",
+]
+
+
+def append_log(path: str | Path, row: dict) -> pd.DataFrame:
+    """Append one experiment to the CSV log (created with a header on first use)."""
+    path = Path(path)
+    full = {c: row.get(c, "") for c in LOG_COLUMNS}
+    full["date"] = full["date"] or datetime.date.today().isoformat()
+    full["git_commit"] = full["git_commit"] or _git_commit()
+    for key in ("rmse_per_fold", "delta_per_fold"):
+        if isinstance(full[key], (list, tuple, np.ndarray)):
+            full[key] = json.dumps([round(float(v), 5) for v in full[key]])
+    new = pd.DataFrame([full], columns=LOG_COLUMNS)
+    log = pd.concat([pd.read_csv(path), new], ignore_index=True) if path.exists() else new
+    path.parent.mkdir(parents=True, exist_ok=True)
+    log.to_csv(path, index=False)
+    return log
