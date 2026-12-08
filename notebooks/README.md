@@ -18,6 +18,7 @@ Run them in order: each one uses the outputs of the previous ones.
 | 10 | `10-fe-baseline.ipynb` | FE v2 step 0: baseline RF without emotions, per-fold chrono CV (reference for steps 1–4) | `results/fe_baseline.json`, `results/fe_experiments.csv` |
 | 11 | `11-drift-features.ipynb` | FE step 1: creator form / drift features from known history, per-creator bias, decision criterion; why the step-0 baselines differ (0.9965 vs 0.9987) | `results/drift_cv_check.csv`, `results/baseline_discrepancy.csv`, `results/figures/nb11_*.png` |
 | 12 | `12-rolling-target.ipynb` | Plan step 3: rolling target `target_roll`, leakage check, videos dropped by the 5-known rule, old vs new target on the same videos in log-views; success criterion not met | `results/roll_exclusions.csv`, `results/target_comparison*.csv`, `results/target_comparison_creators.parquet`, `results/figures/nb12_*.png` |
+| 13 | `13-new-features.ipynb` | Plan step 6: new groups `follower_growth`, `trends`, `hooks` (zero-shot hook labels + 250-video review sample), leakage checks, each group vs the per-fold step-0 baseline; Colab with GPU | `results/fe_step6.json`, `results/fe_experiments.csv`, `results/figures/nb13_*.png`, `data/interim/hook_*` (Drive) |
 
 `data/processed/` and `models/` are not in git, so notebooks 04–07 need notebook 03 to be run first in the same environment.
 
