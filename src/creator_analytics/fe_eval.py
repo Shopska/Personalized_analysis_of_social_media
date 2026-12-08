@@ -86,12 +86,18 @@ def cv_per_fold(
     rf_params: dict,
     seed: int = 42,
     use_fold_target: bool = True,
+    target: str = "target_rel",
 ) -> pd.DataFrame:
     """Per-fold CV metrics of the fixed global RF on ``features``.
 
-    ``train`` holds the train rows only (``target_rel``, ``target_abs``, ``author_id``
+    ``train`` holds the train rows only (``target``, ``target_abs``, ``author_id``
     and the features). With ``use_fold_target`` the relative target is re-centred on
     each fold's train rows, as in the main pipeline.
+
+    ``target="target_roll"``: the rolling target (``targets.add_rolling_target``). Its
+    baseline only uses videos known at publish time, so it is not re-centred per fold;
+    videos without it (too short a known history) are left out of each fold's fit and
+    scoring (``n_fit`` / ``n_scored``), while the folds stay the same.
 
     ``folds`` are index pairs into ``train`` (features fitted once on all train), or
     :class:`~creator_analytics.models.FoldData` with feature matrices refitted on each
@@ -112,10 +118,11 @@ def cv_per_fold(
         if missing:
             raise KeyError(f"Features not in the data: {missing[:10]}")
         X, sizes = train[features], [(len(tr), len(va)) for tr, va in folds]
-    target_abs = train["target_abs"] if use_fold_target else None
+    recentre = use_fold_target and target == "target_rel"
+    target_abs = train["target_abs"] if recentre else None
     res = cv_global_rf(
         X,
-        train["target_rel"],
+        train[target],
         train["author_id"],
         features=features,
         rf_params=rf_params,

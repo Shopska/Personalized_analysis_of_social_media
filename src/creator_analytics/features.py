@@ -56,6 +56,10 @@ META_COLUMNS = [
     "target_abs",
     "target_rel",
     "creator_baseline",
+    "target_roll",
+    "roll_baseline",
+    "roll_n_known",
+    "roll_exclude_reason",
 ]
 ORIGINAL_SOUND_PATTERN = "original sound|оригінальний звук|son original|sonido original"
 EMOJI_PATTERN = (
