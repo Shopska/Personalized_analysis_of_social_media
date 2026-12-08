@@ -137,7 +137,13 @@ def build_processed(config: dict) -> dict:
     df = add_targets(df, engagement, day=data_cfg["target_day"], roll=roll_params(config))
     logger.info("Split: %s", df["split"].value_counts().to_dict())
 
-    base, base_groups = fe.build_base_table(df, creator_daily, all_videos=videos)
+    base, base_groups = fe.build_base_table(
+        df,
+        creator_daily,
+        all_videos=videos,
+        engagement=engagement,
+        new_groups=config.get("new_groups"),
+    )
     fe.save_base_table(base, base_groups, config["paths"]["processed_dir"])
     table, selection, extra = fe.fit_transform_features(base, base_groups, **feature_params(config))
     sets = {
@@ -165,6 +171,7 @@ def build_processed(config: dict) -> dict:
             "seed": config["seed"],
             "split": dict(config["split"]),
             "min_videos_per_creator": data_cfg["min_videos_per_creator"],
+            "new_groups": config.get("new_groups") or {},
             **extra,
         },
     )

@@ -8,7 +8,9 @@ Each ``add_*`` function takes the prepared video table (one row per video, with 
 
 Leakage rules
 -------------
-- No ``engagement_daily`` column is ever used as a feature.
+- No ``engagement_daily`` value of a video is ever used as a feature of that video. The
+  only engagement values used at all are the day-1 views of *other, earlier* videos in
+  the step-6 ``trends`` group, and only once they are known (:mod:`trend_features`).
 - Anything learned from data (fill values, creator medians, top hashtags, category
   levels, the redundancy filter) is computed on the train split only and then applied
   to all videos. These steps live in :func:`fit_transform_features`, so that chronological
@@ -122,6 +124,20 @@ FEATURE_DESCRIPTIONS: dict[str, str] = {
     "drift_mean10": "Mean of the last 10 known outcomes vs the creator's train median",
     "drift_med30": "Median of the last 30 known outcomes vs the creator's train median",
     "drift_last": "Latest known outcome vs the creator's train median",
+    # plan step 6 (growth_features, trend_features, hooks)
+    "follower_change_1d": "Follower change over the day before publishing, log scale",
+    "follower_change_3d": "Follower change over the 3 days before publishing, log scale",
+    "follower_change_14d": "Follower change over the 14 days before publishing, log scale",
+    "likes_gain_7d_per_video": "Likes gained in the 7 days before publishing, per video, log1p",
+    "hashtag_uses_7d_max_log": "Uses of its most used hashtag in the previous 7 days, log1p",
+    "hashtag_uses_7d_mean_log": "Mean uses of the video's hashtags in the previous 7 days, log1p",
+    "sound_age_days_log": "Days since the sound's first use in the data, log1p",
+    "sound_d1_med_log": "Median day-1 views of earlier videos with this sound, log1p",
+    "hashtag_d1_med_log": "Median day-1 views of earlier videos with these hashtags, log1p",
+    "hook_p_question": "Opening asks the viewer a question (zero-shot probability)",
+    "hook_p_bold_claim": "Opening makes a bold or surprising claim (zero-shot probability)",
+    "hook_p_story": "Opening starts a personal story (zero-shot probability)",
+    "hook_p_direct_address": "Opening tells the viewer what to do (zero-shot probability)",
 }
 
 
@@ -669,11 +685,15 @@ def build_base_table(
     df: pd.DataFrame,
     creator_daily: pd.DataFrame,
     all_videos: pd.DataFrame | None = None,
+    engagement: pd.DataFrame | None = None,
+    new_groups: dict | None = None,
 ) -> tuple[pd.DataFrame, dict[str, list[str]]]:
     """Feature steps that learn nothing from data (row-wise or past-only).
 
     The result does not depend on which videos are train, so it is computed once and
     shared by the final model and every CV fold. Returns the table and its groups.
+    ``new_groups`` (config ``new_groups``) switches on the plan step-6 groups
+    (:mod:`creator_analytics.new_groups`); ``engagement`` is only read by ``trends``.
     """
     groups: dict[str, list[str]] = {}
     out = add_time_columns(df)
@@ -686,6 +706,11 @@ def build_base_table(
     out, groups["music"] = add_music_features(out, all_videos)
     if "target_abs" in out.columns:
         out, groups["form"] = add_form_features(out)
+    if new_groups:
+        from creator_analytics.new_groups import add_new_groups
+
+        out, extra = add_new_groups(out, new_groups, creator_daily, all_videos, engagement)
+        groups.update(extra)
     return out, groups
 
 
