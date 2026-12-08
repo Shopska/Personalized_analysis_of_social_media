@@ -25,11 +25,14 @@ manual checking, and :func:`review_agreement` scores the filled-in file.
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 GROUP = "hooks"
 CATEGORIES = ["question", "bold_claim", "story", "direct_address"]
@@ -115,6 +118,9 @@ def classify_rules(texts: list[str], categories=CATEGORIES) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(categories), dtype=float)
 
 
+_PIPELINES: dict = {}
+
+
 def classify_zero_shot(
     texts: list[str],
     categories=CATEGORIES,
@@ -136,7 +142,10 @@ def classify_zero_shot(
             device = -1
     desc = {**DESCRIPTIONS, **(descriptions or {})}
     labels = [desc[c] for c in categories]
-    clf = pipeline("zero-shot-classification", model=model, device=device)
+    key = (model, str(device))
+    if key not in _PIPELINES:  # load the model once per process (chunked labelling)
+        _PIPELINES[key] = pipeline("zero-shot-classification", model=model, device=device)
+    clf = _PIPELINES[key]
     out = clf(
         list(texts),
         candidate_labels=labels,
@@ -172,45 +181,63 @@ def label_hooks(
     categories=CATEGORIES,
     n_words: int = 15,
     cache_path: str | Path | None = None,
+    chunk_size: int = 20_000,
     **classifier_kwargs,
 ) -> pd.DataFrame:
-    """Classify the hook of every video; one row per ``video_id``.
+    """Classify the hook of every video; returns one row per ``video_id`` of ``videos``.
 
     Identical hook texts are classified once. With ``cache_path``, videos already in the
-    cache (same backend and model) are not classified again and the merged table is
-    written back.
+    cache (same backend and model) are not classified again, and the cache is written
+    after every ``chunk_size`` new texts, so an interrupted run resumes where it stopped.
+    Other videos in the cache are kept.
     """
     cats = list(categories)
     model = classifier_kwargs.get("model", DEFAULT_MODEL) if backend == "zero_shot" else "rules"
-    todo = videos[["video_id"]].drop_duplicates("video_id").copy()
-    todo["hook_text"] = hook_texts(videos.drop_duplicates("video_id"), n_words).to_numpy()
-    cached = None
+    if backend not in ("zero_shot", "rules"):
+        raise ValueError(f"hooks.backend must be 'zero_shot' or 'rules', got {backend!r}")
+    vids = videos.drop_duplicates("video_id")
+    todo = pd.DataFrame(
+        {"video_id": vids["video_id"].to_numpy(), "hook_text": hook_texts(vids, n_words).to_numpy()}
+    )
+    cache = None
     if cache_path is not None and Path(cache_path).exists():
-        cached = pd.read_parquet(cache_path)
-        same = cached["model"].eq(model) & cached["backend"].eq(backend)
-        cached = cached[same & cached["video_id"].isin(todo["video_id"])]
-        todo = todo[~todo["video_id"].isin(cached["video_id"])]
+        cache = pd.read_parquet(cache_path)
+        same = cache["model"].eq(model) & cache["backend"].eq(backend)
+        todo = todo[~todo["video_id"].isin(cache.loc[same, "video_id"])]
+
+    def classify(texts: list[str]) -> pd.DataFrame:
+        if backend == "zero_shot":
+            return classify_zero_shot(texts, cats, **classifier_kwargs)
+        return classify_rules(texts, cats)
 
     uniq = [t for t in todo["hook_text"].unique() if t]
-    if backend == "zero_shot":
-        probs = classify_zero_shot(uniq, cats, **classifier_kwargs)
-    elif backend == "rules":
-        probs = classify_rules(uniq, cats)
-    else:
-        raise ValueError(f"hooks.backend must be 'zero_shot' or 'rules', got {backend!r}")
-    by_text = probs.set_axis(uniq) if len(uniq) else pd.DataFrame(columns=cats, dtype=float)
-    p = by_text.reindex(todo["hook_text"]).fillna(0.0).set_axis(todo.index)
-    has_text = todo["hook_text"].ne("").to_numpy()
-    new = pd.concat([todo, p.add_prefix("p_"), summarise_probs(p, has_text)], axis=1).assign(
-        backend=backend, model=model, n_words=n_words
-    )
-
-    labels = new if cached is None or cached.empty else pd.concat([cached, new])
-    labels = labels.reset_index(drop=True)
-    if cache_path is not None:
-        Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
-        labels.to_parquet(cache_path, index=False)
-    return labels
+    chunks = [uniq[i : i + chunk_size] for i in range(0, len(uniq), chunk_size)] or [[]]
+    done_texts: set[str] = set()
+    for k, chunk in enumerate(chunks):
+        probs = classify(chunk).set_axis(chunk) if chunk else pd.DataFrame(columns=cats)
+        done_texts |= set(chunk)
+        # rows whose text is now classified (empty texts go with the last chunk)
+        last = k == len(chunks) - 1
+        part = todo[todo["hook_text"].isin(done_texts) | (last & todo["hook_text"].eq(""))]
+        todo = todo.drop(part.index)
+        p = probs.astype(float).reindex(part["hook_text"]).fillna(0.0).set_axis(part.index)
+        has_text = part["hook_text"].ne("").to_numpy()
+        new = pd.concat([part, p.add_prefix("p_"), summarise_probs(p, has_text)], axis=1)
+        new = new.assign(backend=backend, model=model, n_words=n_words)
+        if cache is None or cache.empty:
+            cache = new.reset_index(drop=True)
+        else:
+            keep = cache[~cache["video_id"].isin(new["video_id"])]
+            cache = pd.concat([keep, new], ignore_index=True)
+        if cache_path is not None:
+            Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+            cache.to_parquet(cache_path, index=False)
+        if len(chunks) > 1:
+            logger.info("hooks: chunk %d/%d done (%d texts)", k + 1, len(chunks), len(chunk))
+        done_texts.clear()
+    same = cache["model"].eq(model) & cache["backend"].eq(backend)
+    out = cache[same & cache["video_id"].isin(vids["video_id"])]
+    return out.drop_duplicates("video_id", keep="last").reset_index(drop=True)
 
 
 # ── Features ──────────────────────────────────────────────────────────────────

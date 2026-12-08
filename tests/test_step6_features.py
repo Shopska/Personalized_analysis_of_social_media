@@ -306,6 +306,11 @@ def test_hook_labels_depend_only_on_the_video_itself(tmp_path):
     hooks.label_hooks(vids.iloc[:200], backend="rules", cache_path=cache)
     full = hooks.label_hooks(vids, backend="rules", cache_path=cache)
     assert len(full) == len(vids) and full["video_id"].is_unique
+    # labelling a subset (or in small chunks) keeps the rest of the cache
+    part = hooks.label_hooks(vids.iloc[:50], backend="rules", cache_path=cache, chunk_size=2)
+    assert len(part) == 50 and len(pd.read_parquet(cache)) == len(vids)
+    chunked = hooks.label_hooks(vids, backend="rules", chunk_size=2).set_index("video_id")
+    pd.testing.assert_frame_equal(chunked.loc[labels.index, cols], labels[cols])
 
 
 def test_review_sample_and_export(tmp_path):
