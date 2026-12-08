@@ -4,7 +4,7 @@ Owners: **OK** = Olha Kaplysh, **AS** = Anastasiia Shopska.
 
 ## Status (December 2026)
 
-Chronological split with a 14-day embargo is the main protocol (NB08–09). Step 0 baseline: global RF without emotions (NB10). Drift features did not remove the per-creator bias (NB11), so we change the target.
+Chronological split with a 14-day embargo is the main protocol (NB08–09). Step 0 baseline: global RF without emotions (NB10). Drift features did not remove the per-creator bias (NB11). The rolling target was tested (NB12): the success criterion was not met, so we keep `target_rel`. The remaining per-creator bias is a persistent creator offset, not drift; it is checked in step 8 (per-creator models).
 
 ## New target
 
