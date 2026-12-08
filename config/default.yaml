@@ -21,6 +21,17 @@ data:
   min_videos_per_creator: 30
   target_day: 14
 
+target:
+  # rel: target_rel = log1p(views_d14) − the creator's median over the train split.
+  # roll: target_roll = log1p(views_d14) − median of the creator's last roll_n videos
+  #   published >= roll_lag_days earlier (outcome known at publish time; docs/plan.md).
+  #   Videos with fewer than roll_min_known known videos are excluded
+  #   (dataset_index.roll_exclude_reason). Both targets are always built.
+  method: rel
+  roll_n: 10
+  roll_min_known: 5
+  roll_lag_days: 14
+
 features:
   top_n_hashtags: 25
   rare_category_min_share: 0.01

@@ -78,6 +78,16 @@ def predictions_path(config: dict) -> Path:
 # ------------------------------------------------------------------ #
 
 
+def roll_params(config: dict) -> dict:
+    """Keyword arguments of :func:`targets.add_rolling_target` from ``config.target``."""
+    t = config.get("target") or {}
+    return {
+        "n": t.get("roll_n", 10),
+        "min_known": t.get("roll_min_known", 5),
+        "lag_days": t.get("roll_lag_days", 14),
+    }
+
+
 def feature_params(config: dict, exclude_groups: list[str] | None = None) -> dict:
     """Keyword arguments of :func:`features.fit_transform_features` from the config."""
     feat_cfg = config["features"]
@@ -124,7 +134,7 @@ def build_processed(config: dict) -> dict:
         split_method=split_label(config),
         embargo_days=config["split"].get("embargo_days", 14),
     )
-    df = add_targets(df, engagement, day=data_cfg["target_day"])
+    df = add_targets(df, engagement, day=data_cfg["target_day"], roll=roll_params(config))
     logger.info("Split: %s", df["split"].value_counts().to_dict())
 
     base, base_groups = fe.build_base_table(df, creator_daily, all_videos=videos)

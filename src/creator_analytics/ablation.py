@@ -129,6 +129,7 @@ def _fold_metrics(y_vl: pd.Series, preds: np.ndarray, auth_vl: pd.Series) -> dic
     pc = compute_per_creator_metrics(y_vl, pd.Series(preds, index=y_vl.index), auth_vl)
     return {
         "rmse": m["rmse"],
+        "rmse_zero": float(np.sqrt(np.mean(np.square(y_vl.to_numpy(dtype=float))))),
         "mae": m["mae"],
         "spearman": m["spearman"],
         "median_creator_spearman": float(pc["spearman"].median()),
@@ -146,14 +147,17 @@ def cv_global_rf(
     cv: CVSpec | None = None,
     target_abs: pd.Series | None = None,
 ) -> list[dict]:
-    """CV for a global RF on ``features``; one metric dict per fold.
+    """CV for a global RF on ``features``; one metric dict per fold (``rmse_zero``: RMSE
+    of predicting 0 on the same validation rows).
 
     ``cv``: precomputed folds — index pairs into ``X_train`` (e.g.
     :func:`make_chrono_cv_splits`) or :class:`FoldData` with per-fold fitted feature
     matrices (then ``X_train`` is not used and ``features`` is one list per fold, since
     generated columns can differ between folds). Default: ``n_splits`` random
     StratifiedKFold folds by author. ``target_abs``: re-centre the relative target on
-    each fold's train rows. Test data is never a parameter.
+    each fold's train rows. Rows with a NaN target (e.g. ``target_roll`` of a video
+    with too short a known history) are left out of the fold's fit and validation; the
+    folds themselves are unchanged. Test data is never a parameter.
     """
     splits = cv if cv is not None else make_cv_splits(auth_train, n_splits=n_splits, seed=seed)
     results = []
@@ -180,7 +184,12 @@ def cv_global_rf(
                 ("rf", RandomForestRegressor(**rf_params, n_jobs=-1, random_state=seed)),
             ]
         )
-        pipe.fit(X_tr.to_numpy(), y_fold.iloc[train_idx].to_numpy())
-        preds = pipe.predict(X_vl.to_numpy())
-        results.append(_fold_metrics(y_fold.iloc[val_idx], preds, auth_train.iloc[val_idx]))
+        y_tr, y_vl = y_fold.iloc[train_idx], y_fold.iloc[val_idx]
+        # a NaN in y_train masks the row also when the target is re-centred from target_abs
+        has_y = y_fold.notna() & pd.Series(y_train).notna().to_numpy()
+        ok_tr, ok_vl = has_y.iloc[train_idx].to_numpy(), has_y.iloc[val_idx].to_numpy()
+        pipe.fit(X_tr.to_numpy()[ok_tr], y_tr.to_numpy()[ok_tr])
+        preds = pipe.predict(X_vl.to_numpy()[ok_vl])
+        res = _fold_metrics(y_vl[ok_vl], preds, auth_train.iloc[val_idx][ok_vl])
+        results.append({**res, "n_fit": int(ok_tr.sum()), "n_scored": int(ok_vl.sum())})
     return results

@@ -145,3 +145,19 @@ def test_cv_per_fold_accepts_per_fold_feature_data():
     assert fe_eval.fold_signature(fold_data) == fe_eval.fold_signature(folds)
     with pytest.raises(ValueError):
         fe_eval.cv_per_fold(df, feats, fold_data, RF)
+
+
+def test_cv_per_fold_rolling_target_skips_missing_rows_and_keeps_folds():
+    """target_roll: not re-centred, NaN rows left out of fit and scoring, folds unchanged."""
+    df = _train()
+    df["target_roll"] = df["target_rel"] + 0.3
+    first = df.groupby("author_id").cumcount() < 10  # no known history yet
+    df.loc[first, "target_roll"] = np.nan
+    folds = make_chrono_cv_splits(df["author_id"], df["create_dt"], n_splits=3, val_frac=0.15)
+    res = fe_eval.cv_per_fold(df, ["x1", "x2"], folds, RF, target="target_roll")
+    assert list(res["n_train"]) == [len(tr) for tr, _ in folds]
+    for (tr, va), (_, r) in zip(folds, res.iterrows()):
+        assert r["n_fit"] == df["target_roll"].iloc[tr].notna().sum() < len(tr)
+        assert r["n_scored"] == df["target_roll"].iloc[va].notna().sum()
+        y_va = df["target_roll"].iloc[va].dropna()
+        assert r["rmse_zero"] == pytest.approx(np.sqrt(np.mean(y_va**2)))  # no re-centring
