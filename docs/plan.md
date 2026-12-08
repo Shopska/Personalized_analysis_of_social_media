@@ -23,8 +23,8 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 |---|---|---|
 | 1 | Merge PR #3 (NB08–NB11) into `main`, delete stale branches | OK |
 | 2 | Fix the rules above | OK |
-| 3 | Rolling target, leakage test, NB12 old vs new | AS |
-| 4 | Step 0 baseline on the new target | AS |
+| 3 | Rolling target, leakage test, NB12 old vs new — **done — criterion not met, target_rel kept (NB12)** | AS |
+| 4 | Step 0 baseline on the new target — **skipped: baseline already on target_rel** | AS |
 | 5 | Form/drift groups in the harness, re-run on the new target | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` | OK |
