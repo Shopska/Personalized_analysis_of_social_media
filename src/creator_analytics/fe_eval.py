@@ -399,8 +399,13 @@ def run_group_candidates(
             for f, fl in zip(folds, feats)
         ]
         if not any(new_cols):
-            logger.warning("%s: no columns of %s in the folds (group not built?)", name, added)
-            return {"groups": added, "verdict": "not_built"}
+            logger.warning(
+                "%s: no columns of %s left in the folds (not built, or all dropped as "
+                "zero-variance / redundant)",
+                name,
+                added,
+            )
+            return {"groups": added, "verdict": "no_columns"}
         res = score(folds, feats)
         lost = [sorted(set(b) - set(fl)) for b, fl in zip(base_feats, feats)]
         cmp = compare_folds(base_res["rmse"], res["rmse"])

@@ -17,6 +17,14 @@ Later steps — compare a candidate with the saved baseline:
     A candidate = baseline features + groups from feature_spec.json (--add-group) or
     minus groups (--drop-group). Verdict "better" = ΔRMSE < 0 in every fold.
 
+Step 6 — new groups (follower_growth, trends, hooks; notebook 13):
+
+    python scripts/run_fe_eval.py step6
+
+    Re-scores the step-0 baseline with per-fold preprocessing, then baseline + each
+    group of fe_eval.step6_groups (built into data/processed), all in one run; logs
+    every run and writes fe_eval.step6_summary_path. --groups limits the groups.
+
 Needs data/processed built on this branch (python -m creator_analytics build).
 Run from the project root.
 """
@@ -190,6 +198,36 @@ def cmd_candidate(cfg: dict, args) -> None:
     )
 
 
+def cmd_step6(cfg: dict, args) -> None:
+    import json
+
+    ev = cfg["fe_eval"]
+    train, spec, _ = load(cfg)
+    _, base_groups = fe.load_base_table(cfg["paths"]["processed_dir"])
+    groups = args.groups or ev["step6_groups"]
+    missing = [g for g in groups if g not in base_groups]
+    if missing:
+        print(f"Not in data/processed (switched off in new_groups?), skipped: {missing}")
+    groups = [g for g in groups if g in base_groups]
+    t0 = time.time()
+    summary = fe_eval.run_group_candidates(cfg, train, groups, step=6)
+    b = summary["baseline"]
+    print(
+        f"\n{b['name']}: CV RMSE {b['cv_rmse_mean']:.4f} folds {b['cv_rmse_per_fold']} "
+        f"(saved step 0, global preprocessing: {b['saved_step0_cv_rmse_mean']}; "
+        f"same folds: {b['same_folds_as_saved_step0']})"
+    )
+    for name, c in summary["candidates"].items():
+        if c["verdict"] == "no_columns":
+            print(f"  {name}: no columns left (not built, or all filtered out)")
+            continue
+        print_cmp(c, f"{name} − baseline")
+    print(f"Kept groups: {summary['kept_groups']}  ({time.time() - t0:.0f}s)")
+    path = Path(ev.get("step6_summary_path", "results/fe_step6.json"))
+    path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Saved {path} and appended to {ev['log_path']}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--config", default="config/default.yaml")
@@ -202,10 +240,13 @@ def main() -> None:
     c.add_argument("--drop-group", action="append", default=[])
     c.add_argument("--name", default="")
     c.add_argument("--comment", default="")
+    s6 = sub.add_parser("step6", help="step 6: baseline + each new group, per-fold preprocessing")
+    s6.add_argument("--groups", nargs="*", default=None)
+    p.add_argument("--override", action="append", default=[])
     args = p.parse_args()
 
-    cfg = load_config(args.config)
-    {"baseline": cmd_baseline, "candidate": cmd_candidate}[args.cmd](cfg, args)
+    cfg = load_config(args.config, args.override)
+    {"baseline": cmd_baseline, "candidate": cmd_candidate, "step6": cmd_step6}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
