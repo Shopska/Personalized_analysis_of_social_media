@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import subprocess
 from pathlib import Path
 from typing import Iterable
@@ -34,6 +35,8 @@ import pandas as pd
 
 from creator_analytics.ablation import cv_global_rf
 from creator_analytics.models import FoldData
+
+logger = logging.getLogger(__name__)
 
 # Everything derived from the six emotion scores. Matched against feature_spec groups
 # and feature names, so it works whatever survived the redundancy filter.
@@ -271,3 +274,158 @@ def append_log(path: str | Path, row: dict) -> pd.DataFrame:
     path.parent.mkdir(parents=True, exist_ok=True)
     log.to_csv(path, index=False)
     return log
+
+
+# ── Step 6: new groups with per-fold preprocessing ───────────────────────────
+
+
+def fold_feature_lists(
+    folds: list[FoldData],
+    exclude_groups: Iterable[str] = (),
+    exclude_features: Iterable[str] = (),
+    exclude_prefixes: Iterable[str] = (),
+) -> list[list[str]]:
+    """Per fold: the fold's selected features minus excluded groups / names / prefixes.
+
+    Same exclusions as :func:`resolve_features`, applied to each fold's own selection
+    (columns can differ between folds, e.g. top hashtags). Column order is kept.
+    """
+    groups, names, prefixes = set(exclude_groups), set(exclude_features), tuple(exclude_prefixes)
+    out = []
+    for f in folds:
+        drop = {c for g, cols in f.groups.items() if g in groups for c in cols} | names
+        out.append(
+            [
+                c
+                for c in f.X_train.columns
+                if c not in drop and not (prefixes and c.startswith(prefixes))
+            ]
+        )
+    return out
+
+
+def _log_row(step, name, vs, feats, res, cmp=None, comment="") -> dict:
+    row = {
+        "step": step,
+        "name": name,
+        "vs": vs,
+        "n_features": int(np.median([len(f) for f in feats])),
+        "cv_rmse_mean": float(res["rmse"].mean()),
+        "cv_spearman_mean": float(res["spearman"].mean()),
+        "cv_median_creator_spearman_mean": float(res["median_creator_spearman"].mean()),
+        "rmse_per_fold": res["rmse"].tolist(),
+        "comment": comment,
+    }
+    if cmp is not None:
+        row.update({k: cmp[k] for k in ("delta_per_fold", "delta_mean", "n_folds_better")})
+        row["verdict"] = cmp["verdict"]
+    return row
+
+
+def run_group_candidates(
+    config: dict,
+    train: pd.DataFrame,
+    groups: Iterable[str],
+    fold_data_fn=None,
+    step: int = 6,
+    log: bool = True,
+    combine_kept: bool = True,
+) -> dict:
+    """Score the step-0 baseline and baseline + each group, all with per-fold preprocessing.
+
+    Every run rebuilds its CV folds with :func:`pipeline.cv_fold_data` (every fitted step
+    refitted on the fold's train part) and the main ``features.exclude_groups`` minus the
+    candidate group. Emotion-derived features are removed as in the step-0 baseline.
+    A group is kept only if ΔRMSE < 0 in every fold (:func:`compare_folds`). With
+    ``combine_kept`` and two or more kept groups, they are also scored together.
+    Rows are appended to ``fe_eval.log_path`` when ``log``. Returns a summary dict.
+    """
+    if fold_data_fn is None:
+        from creator_analytics.pipeline import cv_fold_data as fold_data_fn
+    ev, seed = config["fe_eval"], config["seed"]
+    main_excl = list(config["features"].get("exclude_groups") or [])
+    excl = {
+        "exclude_groups": ev.get("exclude_groups", []),
+        "exclude_features": ev.get("exclude_features", []),
+        "exclude_prefixes": ev.get("exclude_prefixes", []),
+    }
+    base_name = ev.get("step6_baseline_name", "S0_RF_no_emotions_perfold")
+
+    def folds_for(added: list[str]):
+        folds = fold_data_fn(config, train, [g for g in main_excl if g not in added])
+        return folds, fold_feature_lists(folds, **excl)
+
+    def score(folds, feats):
+        return cv_per_fold(train, feats, folds, ev["rf_params"], seed=seed)
+
+    base_folds, base_feats = folds_for([])
+    base_res = score(base_folds, base_feats)
+    signature = fold_signature(base_folds)
+    try:
+        saved = load_baseline(ev["baseline_path"])
+        same_folds = saved["folds"] == signature
+    except FileNotFoundError:
+        saved, same_folds = None, None
+    summary = {
+        "baseline": {
+            "name": base_name,
+            "n_features_per_fold": [len(f) for f in base_feats],
+            "cv_rmse_per_fold": base_res["rmse"].round(6).tolist(),
+            "cv_rmse_mean": float(base_res["rmse"].mean()),
+            "folds": signature,
+            "same_folds_as_saved_step0": same_folds,
+            "saved_step0_cv_rmse_mean": saved["cv_rmse_mean"] if saved else None,
+        },
+        "candidates": {},
+    }
+    del base_folds
+    if log:
+        append_log(
+            ev["log_path"],
+            _log_row(
+                step,
+                base_name,
+                "",
+                base_feats,
+                base_res,
+                comment="step 0 baseline re-scored with per-fold preprocessing (step 6 runs)",
+            ),
+        )
+
+    def candidate(name: str, added: list[str]) -> dict:
+        folds, feats = folds_for(added)
+        new_cols = [
+            [c for g in added for c in f.groups.get(g, []) if c in fl]
+            for f, fl in zip(folds, feats)
+        ]
+        if not any(new_cols):
+            logger.warning("%s: no columns of %s in the folds (group not built?)", name, added)
+            return {"groups": added, "verdict": "not_built"}
+        res = score(folds, feats)
+        lost = [sorted(set(b) - set(fl)) for b, fl in zip(base_feats, feats)]
+        cmp = compare_folds(base_res["rmse"], res["rmse"])
+        out = {
+            "groups": added,
+            "new_features_per_fold": new_cols,
+            "baseline_features_lost_per_fold": lost,
+            "cv_rmse_per_fold": res["rmse"].round(6).tolist(),
+            "cv_rmse_mean": float(res["rmse"].mean()),
+            "cv_spearman_mean": float(res["spearman"].mean()),
+            "cv_median_creator_spearman_mean": float(res["median_creator_spearman"].mean()),
+            **cmp,
+        }
+        if log:
+            note = f"per-fold preprocessing; new cols fold 1: {', '.join(new_cols[0]) or 'none'}"
+            if any(lost):
+                note += f"; baseline cols lost to redundancy: {sorted(set().union(*lost))}"
+            append_log(ev["log_path"], _log_row(step, name, base_name, feats, res, cmp, note))
+        return out
+
+    for g in groups:
+        summary["candidates"][f"+{g}"] = candidate(f"+{g}", [g])
+    kept = [g for g in groups if summary["candidates"][f"+{g}"]["verdict"] == "better"]
+    summary["kept_groups"] = kept
+    if combine_kept and len(kept) > 1:
+        name = "+" + "+".join(kept)
+        summary["candidates"][name] = candidate(name, kept)
+    return summary
