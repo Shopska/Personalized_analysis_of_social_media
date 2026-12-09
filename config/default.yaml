@@ -83,7 +83,9 @@ fe_eval:
     min_samples_leaf: 5
     max_features: 0.3
     max_depth: null
-  baseline_path: results/fe_baseline.json
+  # Recomputed locally on target_rel (plan: one environment for baseline and candidates).
+  # results/fe_baseline.json is Olia's Colab run, kept for reference.
+  baseline_path: results/fe_baseline_local.json
   log_path: results/fe_experiments.csv
 
 tuning:

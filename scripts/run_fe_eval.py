@@ -13,6 +13,10 @@ Later steps — compare a candidate with the saved baseline:
 
     python scripts/run_fe_eval.py candidate --step 1 --add-group creator_form
     python scripts/run_fe_eval.py candidate --step 4 --drop-group music
+    python scripts/run_fe_eval.py candidate --step 5 --add-group form
+
+    Groups: those of feature_spec.json plus the groups of its extra feature sets
+    (form, drift; fe_eval.harness_groups).
 
     A candidate = baseline features + groups from feature_spec.json (--add-group) or
     minus groups (--drop-group). Verdict "better" = ΔRMSE < 0 in every fold.
@@ -155,13 +159,14 @@ def cmd_candidate(cfg: dict, args) -> None:
     baseline = fe_eval.load_baseline(ev["baseline_path"])
     fe_eval.check_same_folds(baseline, folds)
 
+    groups = fe_eval.harness_groups(spec)
     feats = list(baseline["features"])
     for g in args.add_group:
-        if g not in spec["groups"]:
-            sys.exit(f"Group {g!r} not in feature_spec.json; known: {sorted(spec['groups'])}")
-        feats += [f for f in spec["groups"][g] if f not in feats]
+        if g not in groups:
+            sys.exit(f"Group {g!r} not in feature_spec.json; known: {sorted(groups)}")
+        feats += [f for f in groups[g] if f not in feats]
     for g in args.drop_group:
-        drop = set(spec["groups"].get(g, []))
+        drop = set(groups.get(g, []))
         if not drop:
             sys.exit(f"Group {g!r} not in feature_spec.json")
         feats = [f for f in feats if f not in drop]
