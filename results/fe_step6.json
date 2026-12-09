@@ -1,0 +1,211 @@
+{
+  "baseline": {
+    "name": "S0_RF_no_emotions_perfold",
+    "n_features_per_fold": [
+      89,
+      90,
+      89,
+      89
+    ],
+    "cv_rmse_per_fold": [
+      0.989344,
+      0.999192,
+      1.013796,
+      0.988723
+    ],
+    "cv_rmse_mean": 0.9977635991105505,
+    "folds": [
+      [
+        58097,
+        13603
+      ],
+      [
+        71574,
+        13759
+      ],
+      [
+        85528,
+        13593
+      ],
+      [
+        99366,
+        14329
+      ]
+    ],
+    "same_folds_as_saved_step0": true,
+    "saved_step0_cv_rmse_mean": 0.9987482897776233
+  },
+  "candidates": {
+    "+follower_growth": {
+      "groups": [
+        "follower_growth"
+      ],
+      "new_features_per_fold": [
+        [
+          "follower_change_1d",
+          "follower_change_3d",
+          "follower_change_14d",
+          "likes_gain_7d_per_video"
+        ],
+        [
+          "follower_change_1d",
+          "follower_change_3d",
+          "follower_change_14d",
+          "likes_gain_7d_per_video"
+        ],
+        [
+          "follower_change_1d",
+          "follower_change_3d",
+          "follower_change_14d",
+          "likes_gain_7d_per_video"
+        ],
+        [
+          "follower_change_1d",
+          "follower_change_3d",
+          "follower_change_14d",
+          "likes_gain_7d_per_video"
+        ]
+      ],
+      "baseline_features_lost_per_fold": [
+        [],
+        [],
+        [],
+        []
+      ],
+      "cv_rmse_per_fold": [
+        0.98795,
+        0.998105,
+        1.011842,
+        0.987296
+      ],
+      "cv_rmse_mean": 0.9962986280434744,
+      "cv_spearman_mean": 0.24067750029270074,
+      "cv_median_creator_spearman_mean": 0.18410346970328323,
+      "delta_per_fold": [
+        -0.001393,
+        -0.001087,
+        -0.001953,
+        -0.001426
+      ],
+      "delta_mean": -0.0014649710670760763,
+      "n_folds_better": 4,
+      "n_folds": 4,
+      "verdict": "better"
+    },
+    "+trends": {
+      "groups": [
+        "trends"
+      ],
+      "new_features_per_fold": [
+        [
+          "hashtag_uses_7d_max_log",
+          "hashtag_uses_7d_mean_log",
+          "sound_d1_med_log",
+          "hashtag_d1_med_log"
+        ],
+        [
+          "hashtag_uses_7d_max_log",
+          "hashtag_uses_7d_mean_log",
+          "sound_d1_med_log",
+          "hashtag_d1_med_log"
+        ],
+        [
+          "hashtag_uses_7d_max_log",
+          "hashtag_uses_7d_mean_log",
+          "sound_d1_med_log",
+          "hashtag_d1_med_log"
+        ],
+        [
+          "hashtag_uses_7d_max_log",
+          "hashtag_uses_7d_mean_log",
+          "sound_d1_med_log",
+          "hashtag_d1_med_log"
+        ]
+      ],
+      "baseline_features_lost_per_fold": [
+        [],
+        [],
+        [],
+        []
+      ],
+      "cv_rmse_per_fold": [
+        0.989924,
+        0.999359,
+        1.016187,
+        0.989101
+      ],
+      "cv_rmse_mean": 0.9986427470445441,
+      "cv_spearman_mean": 0.23879934014282939,
+      "cv_median_creator_spearman_mean": 0.19332016296012206,
+      "delta_per_fold": [
+        0.00058,
+        0.000167,
+        0.002391,
+        0.000379
+      ],
+      "delta_mean": 0.0008791479339937402,
+      "n_folds_better": 0,
+      "n_folds": 4,
+      "verdict": "worse"
+    },
+    "+hooks": {
+      "groups": [
+        "hooks"
+      ],
+      "new_features_per_fold": [
+        [
+          "hook_p_question",
+          "hook_p_bold_claim",
+          "hook_p_story",
+          "hook_p_direct_address"
+        ],
+        [
+          "hook_p_question",
+          "hook_p_bold_claim",
+          "hook_p_story",
+          "hook_p_direct_address"
+        ],
+        [
+          "hook_p_question",
+          "hook_p_bold_claim",
+          "hook_p_story",
+          "hook_p_direct_address"
+        ],
+        [
+          "hook_p_question",
+          "hook_p_bold_claim",
+          "hook_p_story",
+          "hook_p_direct_address"
+        ]
+      ],
+      "baseline_features_lost_per_fold": [
+        [],
+        [],
+        [],
+        []
+      ],
+      "cv_rmse_per_fold": [
+        0.992101,
+        1.002266,
+        1.014892,
+        0.991261
+      ],
+      "cv_rmse_mean": 1.0001301017760105,
+      "cv_spearman_mean": 0.23315823566064087,
+      "cv_median_creator_spearman_mean": 0.19100402265809474,
+      "delta_per_fold": [
+        0.002758,
+        0.003074,
+        0.001096,
+        0.002538
+      ],
+      "delta_mean": 0.0023665026654599297,
+      "n_folds_better": 0,
+      "n_folds": 4,
+      "verdict": "worse"
+    }
+  },
+  "kept_groups": [
+    "follower_growth"
+  ]
+}
