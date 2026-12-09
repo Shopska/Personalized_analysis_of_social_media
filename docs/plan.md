@@ -26,7 +26,7 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 3 | Rolling target, leakage test, NB12 old vs new — **done — criterion not met, target_rel kept (NB12)** | AS |
 | 4 | Step 0 baseline on the new target — **skipped: baseline already on target_rel** | AS |
 | 5 | Form/drift groups in the harness, re-run on the new target | AS |
-| 6 | New features: follower growth, sound/hashtag trends, hooks — **code, leakage tests and NB13 ready (`fe/step6-new-features`); CV results pending the Colab run** | OK |
+| 6 | New features: follower growth, sound/hashtag trends, hooks — **done (NB13): `follower_growth` kept (ΔCV RMSE −0.0015, better in 4/4 folds); `trends` and `hooks` dropped (worse in 4/4)** | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` | OK |
 | 8 | Per-creator vs global, emotions in per-creator, SHAP | OK |
 | 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
