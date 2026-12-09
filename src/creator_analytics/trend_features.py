@@ -53,6 +53,15 @@ def _seconds(t: pd.Series) -> np.ndarray:
     return ((t - pd.Timestamp("1970-01-01")) / pd.Timedelta(seconds=1)).to_numpy(dtype="float64")
 
 
+def str_keys(s: pd.Series) -> np.ndarray:
+    """Keys as a numpy array of ``str``; missing values become ``""``.
+
+    ``astype(str)`` is not enough: in pandas 3 it keeps NaN, and numpy cannot sort or
+    search an array that mixes ``str`` and ``float``.
+    """
+    return np.array(["" if pd.isna(v) else str(v) for v in s], dtype=object)
+
+
 def day1_log_views(engagement: pd.DataFrame, day: int = 1) -> pd.Series:
     """``log1p(play_count)`` on ``days_since_post == day``, indexed by ``video_id``."""
     e = engagement.loc[engagement["days_since_post"].eq(day), ["video_id", "play_count"]]
@@ -91,10 +100,10 @@ def window_counts(
     scale = np.int64(10**10)  # unix seconds < 1e10, so code * scale + t keeps keys apart
     packed = np.sort(codes.astype(np.int64) * scale + np.floor(t).astype(np.int64))
     q_base = q_codes.astype(np.int64) * scale
-    q_sec = np.floor(q_t).astype(np.int64)  # whole seconds, like the data
+    q_sec = np.floor(np.nan_to_num(q_t)).astype(np.int64)  # whole seconds, like the data
     hi = np.searchsorted(packed, q_base + q_sec, side="left")  # strictly earlier
     lo = np.searchsorted(packed, q_base + q_sec - int(days * 86_400), side="left")
-    return np.where(q_codes >= 0, hi - lo, 0)
+    return np.where((q_codes >= 0) & ~np.isnan(q_t), hi - lo, 0)
 
 
 def first_use(keys: np.ndarray, t: np.ndarray, q_keys: np.ndarray) -> np.ndarray:
@@ -129,7 +138,7 @@ def past_known_median(
     ends = np.searchsorted(keys, q_keys, side="right")
     for i in range(len(q_keys)):
         s, e = starts[i], ends[i]
-        if s == e:
+        if s == e or np.isnan(q_t[i]):
             continue
         hi = s + np.searchsorted(avail[s:e], q_t[i], side="right")
         if hi - s < min_n:
@@ -177,9 +186,9 @@ def trend_features(
     q_ht = ht[ht["video_id"].isin(set(df["video_id"]))]
     if len(q_ht):
         cnt = window_counts(
-            ht["tag"].to_numpy(dtype=object).astype(str),
+            str_keys(ht["tag"]),
             ht["t"].to_numpy(),
-            q_ht["tag"].to_numpy(dtype=object).astype(str),
+            str_keys(q_ht["tag"]),
             q_ht["t"].to_numpy(),
             window_days,
         )
@@ -193,8 +202,8 @@ def trend_features(
 
     # sound age
     has_m = ev["music_id"].notna()
-    m_keys = ev.loc[has_m, "music_id"].astype(str).to_numpy()
-    first = first_use(m_keys, ev.loc[has_m, "t"].to_numpy(), q["music_id"].astype(str).to_numpy())
+    m_keys = str_keys(ev.loc[has_m, "music_id"])
+    first = first_use(m_keys, ev.loc[has_m, "t"].to_numpy(), str_keys(q["music_id"]))
     age_days = (q["t"].to_numpy() - first) / 86_400
     age_days = np.where(q["music_id"].isna(), np.nan, np.clip(age_days, 0, None))
     out[names[2]] = np.log1p(age_days)
@@ -209,22 +218,22 @@ def trend_features(
     out[names[3]] = past_known_median(
         m_keys,
         snd["t"].to_numpy() + lag,
-        snd["author_id"].astype(str).to_numpy(),
+        str_keys(snd["author_id"]),
         snd["video_id"].map(d1).to_numpy(dtype="float64"),
-        q["music_id"].astype(str).to_numpy(),
+        str_keys(q["music_id"]),
         q["t"].to_numpy(),
-        q["author_id"].astype(str).to_numpy(),
+        str_keys(q["author_id"]),
         **kw,
     )
     if len(q_ht):
         med = past_known_median(
-            ht["tag"].astype(str).to_numpy(),
+            str_keys(ht["tag"]),
             ht["t"].to_numpy() + lag,
-            ht["author_id"].astype(str).to_numpy(),
+            str_keys(ht["author_id"]),
             ht["video_id"].map(d1).to_numpy(dtype="float64"),
-            q_ht["tag"].astype(str).to_numpy(),
+            str_keys(q_ht["tag"]),
             q_ht["t"].to_numpy(),
-            q_ht["author_id"].astype(str).to_numpy(),
+            str_keys(q_ht["author_id"]),
             **kw,
         )
         per_video = pd.Series(med).groupby(q_ht["video_id"].to_numpy()).mean()

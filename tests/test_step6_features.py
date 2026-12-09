@@ -461,3 +461,30 @@ def test_run_group_candidates_scores_each_group_against_the_perfold_baseline(bas
     assert log["name"].iloc[0] == "S0_RF_no_emotions_perfold"
     assert {"+follower_growth", "+trends", "+hooks"} <= set(log["name"])
     assert not any(str(n).startswith(("emotion_", "dominant_emotion")) for n in log["comment"])
+
+
+def test_trends_handle_missing_sounds_hashtags_and_times(raw):
+    """Real data has videos without a sound, without hashtags or without a time; in
+    pandas 3 ``astype(str)`` keeps those as NaN, which broke the key search."""
+    videos, _, eng = raw
+    v = videos.copy()
+    v["music_id"] = v["music_id"].astype(object)
+    v.loc[v.index[::5], "music_id"] = np.nan
+    v.loc[v.index[1::7], "music_id"] = None
+    v.loc[v.index[::3], "hashtags"] = None
+    extra = v.iloc[[0]].assign(video_id="no_time", create_time=None)
+    all_v = pd.concat([v, extra], ignore_index=True)
+    df = v[["video_id", "author_id"]]
+    out = trend_features.trend_features(df, all_v, eng, recent_n=5, min_n=1)
+    no_sound = v["music_id"].isna().to_numpy()
+    assert out.loc[no_sound, ["sound_age_days_log", "sound_d1_med_log"]].isna().all().all()
+    assert out.loc[~no_sound, "sound_age_days_log"].notna().all()
+    assert out["sound_d1_med_log"].notna().any()
+    no_tags = v["hashtags"].isna().to_numpy()
+    assert (
+        (out.loc[no_tags, ["hashtag_uses_7d_max_log", "hashtag_uses_7d_mean_log"]] == 0).all().all()
+    )
+    assert out.loc[no_tags, "hashtag_d1_med_log"].isna().all()
+    # the same videos with a sound keep their values
+    ref = trend_features.trend_features(df, v, eng, recent_n=5, min_n=1)
+    pd.testing.assert_frame_equal(out, ref)
