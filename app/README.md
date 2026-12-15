@@ -24,7 +24,7 @@ Opens at `http://localhost:8501`. Stop it with `Ctrl+C`.
 
 **Prerequisites**: the app reads `models/global_xgb.joblib`, `data/processed/dataset_index.parquet` and files from `results/`. Run `make reproduce` and notebook 03 first.
 
-> **Status: work in progress.** `results/shap_global_test.parquet` comes from an earlier version of the pipeline and does not match the current 106 features. The demo will be updated after the midterm (see [`docs/plan.md`](../docs/plan.md)).
+> **Status: outdated, will be rebuilt.** The demo still uses the midterm global XGBoost (`models/global_xgb.joblib`) trained on the old random split, and `results/shap_global_test.parquet` comes from an earlier version of the pipeline. The current best global model is the Random Forest on the chronological split (see the root README). The demo will be updated after the final feature set and the per-creator models are ready (steps 7–8 in [`docs/plan.md`](../docs/plan.md)); it is optional for the defense.
 
 The app degrades gracefully when optional artefacts are missing:
 - `results/shap_global_test.parquet` missing → SHAP tabs show an info message

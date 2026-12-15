@@ -15,12 +15,18 @@ Run them in order: each one uses the outputs of the previous ones.
 | 05 | `05-alternative-models.ipynb` | Global LightGBM (C1) and Ridge (C2) | `models/alternative/`, `results/predictions/nb05_predictions.parquet` |
 | 06 | `06-model-comparison.ipynb` | Leaderboard of all models + significance tests vs B2 | `results/leaderboard.csv`, `results/figures/nb06_leaderboard.png` |
 | 07 | `07-feature-ablation.ipynb` | Which feature groups matter (27 combinations, B1 model) | `results/ablation.csv`, `results/figures/nb07_loo_contribution.png` |
+| 08 | `08-leakage-audit.ipynb` | Leakage audit of `creator_context`: same-day snapshot fallback (removed) and the random split leaking through "creator clock" counters; lag test, chronological split with embargo | `results/figures/nb08_*.png` |
+| 09 | `09-chrono-evaluation.ipynb` | Models, chronological CV and feature ablation on the chronological split with embargo; random vs chrono comparison; emotions dropped | `results/leaderboard.csv` (`split = chrono_embargo`), `results/ablation_chrono_embargo.csv`, `results/cv_preprocessing_check.csv`, `results/figures/nb09_*.png` |
 | 10 | `10-fe-baseline.ipynb` | FE v2 step 0: baseline RF without emotions, per-fold chrono CV (reference for steps 1–4) | `results/fe_baseline.json`, `results/fe_experiments.csv` |
 | 11 | `11-drift-features.ipynb` | FE step 1: creator form / drift features from known history, per-creator bias, decision criterion; why the step-0 baselines differ (0.9965 vs 0.9987) | `results/drift_cv_check.csv`, `results/baseline_discrepancy.csv`, `results/figures/nb11_*.png` |
 | 12 | `12-rolling-target.ipynb` | Plan step 3: rolling target `target_roll`, leakage check, videos dropped by the 5-known rule, old vs new target on the same videos in log-views; success criterion not met | `results/roll_exclusions.csv`, `results/target_comparison*.csv`, `results/target_comparison_creators.parquet`, `results/figures/nb12_*.png` |
 | 14 | `14-form-drift-harness.ipynb` | Plan step 5: `form` and `drift` groups in the step-0 harness on `target_rel`, local baseline (`--baseline-path`); both mixed (1/4 folds), not kept | `results/fe_baseline_local.json`, `results/fe_experiments.csv`, `results/figures/nb14_*.png` |
 
-`data/processed/` and `models/` are not in git, so notebooks 04–07 need notebook 03 to be run first in the same environment.
+**Notebooks 04–07 use the old random split** and are kept as the record of the midterm results. NB08 showed that this split leaked, so all later notebooks use the per-creator chronological split with a 14-day embargo (`split.method: chrono_embargo` in `config/default.yaml`). Don't compare raw RMSE between the two groups: compare the gain over predict-0.
+
+Notebook numbers follow the order the work was done, so a missing number (e.g. 13) means that notebook is still on a feature branch.
+
+`data/processed/` and `models/` are not in git, so the modelling notebooks need notebook 03 (or `make reproduce`) to be run first in the same environment.
 
 ## How to run
 

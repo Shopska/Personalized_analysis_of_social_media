@@ -15,7 +15,18 @@ Trained models are **not committed to git** (they are large and can be re-create
 
 All models are trained on the `train` split only and predict the **relative target** (`log1p(views at day 14)` minus the creator's train median).
 
-Per-creator models will be added here after the midterm (see [`docs/plan.md`](../docs/plan.md)).
+**Which split.** The files in the table above come from the midterm and were trained on the old random split. `make reproduce` now trains the global models on the per-creator chronological split with a 14-day embargo and saves them to a subfolder named after the split:
+
+| File | Model |
+|---|---|
+| `chrono_embargo/B1_global_rf.joblib` | B1 · global Random Forest (best current global model) |
+| `chrono_embargo/B2_global_xgb.joblib` | B2 · global XGBoost |
+| `chrono_embargo/C1_global_lgbm.joblib` | C1 · global LightGBM |
+| `chrono_embargo/B1_global_rf_drift.joblib` | B1 with drift / form features (NB11, negative result) |
+
+Results of these models: root README and NB09.
+
+Per-creator models will be added here in step 8 of [`docs/plan.md`](../docs/plan.md).
 
 ## Working in Colab
 
