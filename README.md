@@ -35,7 +35,7 @@ We want to predict how well a creator's video will perform **compared to that cr
 | Per-creator corrections vs global model | ✅ done (NB16, chrono CV) |
 | Final model on test, SHAP, profiles of 5 focus creators | ✅ done (NB17) |
 | LLM recommendations (checked facts → LLM → automatic check) | ✅ done (NB18), pre-generated examples in `results/advice_examples.json` |
-| Demo app (rebuild on the final model) | ⏳ next |
+| Demo app on the final model (Streamlit, works offline) | ✅ done ([`app/`](app/README.md)) |
 | Final report, slides, poster | ⏳ next |
 
 Detailed plan and owners: [`docs/plan.md`](docs/plan.md).
@@ -148,6 +148,20 @@ make reproduce    # download data -> features -> chronological split -> train gl
 make test         # run tests
 ```
 
+## Demo
+
+```bash
+pip install -r requirements.txt
+streamlit run app/streamlit_app.py
+```
+
+Reads only committed files from `results/`: no data download, no training, no API key or internet. Four tabs: test metrics and global SHAP, a creator's SHAP profile vs the global one, personal advice from checked facts (LLM texts pre-generated in NB18), and a per-video prediction with its SHAP explanation. Details: [`app/README.md`](app/README.md).
+
+<p align="center">
+  <img src="docs/demo/demo_shap_profile.png" width="48%">
+  <img src="docs/demo/demo_advice.png" width="48%">
+</p>
+
 ## Repository structure
 
 ```
@@ -157,7 +171,7 @@ make test         # run tests
 ├── scripts/                 # data download, ablation run
 ├── config/default.yaml      # paths, split, CV and feature settings
 ├── results/                 # metrics, leaderboard, figures
-├── app/                     # Streamlit demo (work in progress)
+├── app/                     # Streamlit demo on the final model (no training, no key)
 └── docs/                    # proposal, slides, plan, related work
 ```
 

@@ -1,15 +1,16 @@
-"""Creator analytics demo: pick a creator, explore their SHAP profile and recommendations.
+"""Creator analytics demo on the final model (NB16–NB18).
 
 Run from the project root:
     streamlit run app/streamlit_app.py
 
-Required:
-    models/global_xgb.joblib
-    data/processed/dataset_index.parquet
-
-Optional (graceful degradation when missing):
-    results/shap_global_test.parquet   → SHAP tabs show info message instead of crashing
-    results/predictions_global.parquet → Video tab falls back to live inference
+Reads only files committed in ``results/`` — no training, no raw data, no API key:
+    final_test_metrics.csv              test metrics of every variant (NB17)
+    final_test_predictions.parquet      y, global RF and +offset prediction per test video
+    shap_final_test.parquet             exact TreeSHAP of the final global RF (800 test videos)
+    shap_final_X.parquet                feature values of the same videos
+    shap_final_importance.csv           global mean |SHAP|, direction, description
+    per_creator_reliability_final.csv   personal slopes that passed the permutation test
+    advice_examples.json                pre-generated advice (NB18)
 """
 
 from __future__ import annotations
@@ -22,34 +23,74 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-ROOT = Path(__file__).parent.parent
+ROOT = Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "results"
 sys.path.insert(0, str(ROOT / "src"))
 
-from creator_analytics.features import FEATURE_DESCRIPTIONS  # noqa: E402
+from creator_analytics.features import describe_feature  # noqa: E402
 from creator_analytics.recommend import (  # noqa: E402
     build_advice,
-    build_shap_context,
     load_advice_examples,
     load_advice_inputs,
 )
 
-# ------------------------------------------------------------------ #
-# Required result files                                               #
-# ------------------------------------------------------------------ #
-_REQUIRED = [
-    ROOT / "models" / "global_xgb.joblib",
-    ROOT / "data" / "processed" / "dataset_index.parquet",
+REQUIRED = [
+    "final_test_metrics.csv",
+    "final_test_predictions.parquet",
+    "shap_final_test.parquet",
+    "shap_final_importance.csv",
 ]
+ID_COLS = ["video_id", "author_id", "y", "pred"]
+
+VARIANT_UK = {
+    "A1_zero": "«Звичайне відео» (прогноз 0)",
+    "A3_recent_median": "Медіана останніх 10 відео",
+    "global_RF": "Глобальний RF",
+    "global_RF+offset": "Глобальний RF + зсув креатора",
+    "global_RF+offset+hooks": "+ персональні нахили: хуки",
+    "global_RF+offset+trends": "+ персональні нахили: тренди",
+    "global_RF+offset+form": "+ персональні нахили: форма",
+    "global_RF+offset+emotions": "+ персональні нахили: емоції",
+    "global_RF+offset+timing": "+ персональні нахили: час публікації",
+    "global_RF+offset+all": "+ персональні нахили: усі групи",
+}
 
 
 # ------------------------------------------------------------------ #
-# Cached loaders                                                      #
+# Loaders                                                             #
 # ------------------------------------------------------------------ #
 
 
 @st.cache_data
+def load_tables(root: str) -> dict:
+    r = Path(root) / "results"
+    preds = pd.read_parquet(r / "final_test_predictions.parquet")
+    preds["author_id"] = preds["author_id"].astype(str)
+    shap = pd.read_parquet(r / "shap_final_test.parquet")
+    shap["author_id"] = shap["author_id"].astype(str)
+    x_path = r / "shap_final_X.parquet"
+    X = pd.read_parquet(x_path) if x_path.exists() else None
+    imp = pd.read_csv(r / "shap_final_importance.csv")
+    imp["rank"] = np.arange(1, len(imp) + 1)
+    metrics = pd.read_csv(r / "final_test_metrics.csv")
+    rel_path = r / "per_creator_reliability_final.csv"
+    n_train = None
+    if rel_path.exists():
+        rel = pd.read_csv(rel_path, usecols=["author_id", "n_train"])
+        n_train = rel.groupby(rel["author_id"].astype(str))["n_train"].max()
+    return {
+        "preds": preds,
+        "shap": shap,
+        "X": X,
+        "imp": imp,
+        "metrics": metrics,
+        "n_train": n_train,
+    }
+
+
+@st.cache_data
 def load_examples(root: str) -> dict | None:
-    """Pre-generated advice (scripts/generate_advice_examples.py); no key / internet needed."""
+    """Pre-generated advice (NB18); no key or internet needed."""
     return load_advice_examples(Path(root) / "results" / "advice_examples.json")
 
 
@@ -59,372 +100,329 @@ def load_facts_inputs(root: str) -> dict:
     return load_advice_inputs(Path(root) / "results")
 
 
-@st.cache_data
-def load_creator_stats(root: str) -> pd.DataFrame:
-    """Load per-creator train/test counts and size_bin from dataset_index."""
-    idx = pd.read_parquet(Path(root) / "data" / "processed" / "dataset_index.parquet")
-    train_counts = idx[idx["split"] == "train"].groupby("author_id").size().rename("n_train")
-    test_counts = idx[idx["split"] == "test"].groupby("author_id").size().rename("n_test")
-    stats = (
-        train_counts.to_frame().join(test_counts, how="outer").fillna(0).astype(int).reset_index()
-    )
-    stats["size_bin"] = stats["n_train"].apply(_size_bin)
-    return stats
-
-
-@st.cache_data
-def load_shap_data(root: str) -> tuple[pd.DataFrame | None, pd.DataFrame, pd.Series | None]:
-    """Load global SHAP matrix, global importance, and test author_ids.
-
-    Returns (shap_df, global_importance, auth_test).
-    shap_df and auth_test are None if shap_global_test.parquet is missing.
-    """
-    r = Path(root)
-    shap_path = r / "results" / "shap_global_test.parquet"
-    if not shap_path.exists():
-        empty_imp = pd.DataFrame(columns=["feature", "mean_abs_shap"])
-        return None, empty_imp, None
-
-    shap_df = pd.read_parquet(shap_path)
-    mean_abs = shap_df.abs().mean()
-    global_importance = (
-        mean_abs.reset_index()
-        .rename(columns={"index": "feature", 0: "mean_abs_shap"})
-        .sort_values("mean_abs_shap", ascending=False)
-        .reset_index(drop=True)
-    )
-
-    idx = pd.read_parquet(r / "data" / "processed" / "dataset_index.parquet")
-    auth_test = idx[idx["split"] == "test"]["author_id"].reset_index(drop=True)
-    return shap_df, global_importance, auth_test
-
-
-@st.cache_data
-def load_predictions(root: str) -> pd.DataFrame | None:
-    path = Path(root) / "results" / "predictions_global.parquet"
-    return pd.read_parquet(path) if path.exists() else None
-
-
-@st.cache_resource
-def load_global_model(root: str):
-    import joblib
-
-    return joblib.load(Path(root) / "models" / "global_xgb.joblib")
-
-
 # ------------------------------------------------------------------ #
 # Helpers                                                             #
 # ------------------------------------------------------------------ #
 
 
-def _size_bin(n: int) -> str:
-    if n < 50:
-        return "micro (<50)"
-    if n < 100:
-        return "small (50–100)"
-    if n < 300:
-        return "medium (100–300)"
-    return "large (300+)"
+def pct(log_value: float) -> str:
+    """Log-views difference → '+12 %' (views relative to the creator's median)."""
+    return f"{(np.expm1(log_value)) * 100:+.0f} %"
 
 
-def _short(fname: str, n: int = 36) -> str:
-    desc = FEATURE_DESCRIPTIONS.get(fname, fname)
-    return desc[:n] if len(desc) > n else desc
+def label(feature: str, n: int = 48) -> str:
+    try:
+        text = describe_feature(feature) or feature
+    except Exception:
+        text = feature
+    text = text.replace(", log1p", "").replace(", log scale", "")
+    return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def _rho_color(rho: float) -> str:
-    if rho > 0.5:
-        return "green"
-    if rho > 0.3:
-        return "orange"
-    return "red"
-
-
-def _bar_chart(features: list[str], values: list[float], color: str, title: str):
-    labels = [_short(f) for f in features]
-    fig, ax = plt.subplots(figsize=(5, 4))
-    ax.barh(labels[::-1], values[::-1], color=color)
-    ax.set_xlabel("Mean |SHAP|", fontsize=9)
+def barh(names: list[str], values: list[float], title: str, xlabel: str, signed: bool = False):
+    fig, ax = plt.subplots(figsize=(6, 0.38 * len(names) + 1.2))
+    if signed:
+        colors = ["#2E7D32" if v >= 0 else "#C62828" for v in values]
+    else:
+        colors = "#1565C0"
+    ax.barh([label(n) for n in names][::-1], values[::-1], color=colors[::-1] if signed else colors)
+    if signed:
+        ax.axvline(0, color="gray", lw=0.8)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(5))
     ax.set_title(title, fontsize=10)
-    ax.tick_params(axis="y", labelsize=7)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    plt.tight_layout()
+    ax.set_xlabel(xlabel, fontsize=9)
+    ax.tick_params(axis="y", labelsize=8)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout()
     return fig
 
 
-def _signed_bar_chart(feat_names: list[str], shap_vals: list[float]):
-    labels = [_short(f) for f in feat_names]
-    colors = ["#2E7D32" if v >= 0 else "#C62828" for v in shap_vals]
-    fig, ax = plt.subplots(figsize=(5, 4))
-    ax.barh(labels[::-1], shap_vals[::-1], color=colors[::-1])
-    ax.axvline(0, color="gray", lw=0.8)
-    ax.set_xlabel("SHAP value (+ = підвищує прогноз)", fontsize=9)
-    ax.set_title("SHAP для цього відео (глобальна модель)", fontsize=10)
-    ax.tick_params(axis="y", labelsize=7)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    plt.tight_layout()
-    return fig
+def show(fig) -> None:
+    st.pyplot(fig, width="stretch")
+    plt.close(fig)
 
 
 # ------------------------------------------------------------------ #
-# Main app                                                            #
+# Tabs                                                                #
+# ------------------------------------------------------------------ #
+
+
+def tab_model(t: dict) -> None:
+    st.subheader("Фінальна модель на тестових даних")
+    st.markdown(
+        "Тест використано **один раз** (NB17): усі рішення приймались на хронологічній "
+        "крос-валідації. Таргет — log-перегляди на 14-й день мінус медіана креатора, тобто "
+        "*наскільки відео краще чи гірше за звичне для цього креатора*."
+    )
+    m = t["metrics"].copy()
+    m["Модель"] = m["variant"].map(VARIANT_UK).fillna(m["variant"])
+    show_cols = {
+        "rmse": "RMSE ↓",
+        "r2": "R² ↑",
+        "auc_beats_median": "AUC «краще за медіану» ↑",
+        "top25_hit_rate": "Влучання в топ-25 % ↑",
+    }
+    table = m[["Модель", *show_cols]].rename(columns=show_cols).set_index("Модель")
+    st.dataframe(table.style.format("{:.3f}"), width="stretch")
+    base = float(m["base_rate"].dropna().iloc[0]) if "base_rate" in m else None
+    if base is not None:
+        st.caption(
+            f"Влучання в топ-25 %: частка відео з верхньої чверті прогнозів креатора, які "
+            f"справді перевищили його медіану (випадково — {base:.0%}). "
+            f"Тестових відео: {int(m['n_test'].iloc[0]):,}."
+        )
+
+    st.markdown("#### Що найбільше впливає на прогноз (SHAP, глобально)")
+    imp = t["imp"].head(15)
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        show(
+            barh(
+                imp["feature"].tolist(),
+                imp["mean_abs_shap"].tolist(),
+                "Топ-15 ознак за середнім |SHAP|",
+                "середній |SHAP| (log-перегляди)",
+            )
+        )
+    with c2:
+        st.markdown(
+            "- **Стан акаунта домінує**: лайки, приріст лайків за тиждень, зміна підписників. "
+            "Це про те, *хто зараз на підйомі*, а не що змінити у відео.\n"
+            "- **Що контролює креатор**: довший текст на екрані та опис, більше хештегів, "
+            "ніж зазвичай, коротші відео і не надто часті публікації.\n"
+            "- **Стеля**: ~75 % різниці у переглядах — це *який креатор*; усередині "
+            "креатора модель пояснює ~9 %."
+        )
+
+
+def tab_profile(t: dict, aid: str, name: str) -> None:
+    st.subheader(f"{name}: SHAP-профіль проти глобальної картини")
+    rows = t["shap"][t["shap"]["author_id"] == aid]
+    if rows.empty:
+        st.info(
+            "SHAP пораховано для вибірки з 800 тестових відео (412 креаторів), і цього "
+            "креатора в ній немає. Увімкніть у бічній панелі фільтр «лише креатори з "
+            "SHAP-профілем»."
+        )
+        return
+    feats = [c for c in t["shap"].columns if c not in ID_COLS]
+    vals = rows[feats]
+    prof = pd.DataFrame({"mean_abs": vals.abs().mean(), "signed": vals.mean()})
+    prof = prof.sort_values("mean_abs", ascending=False).head(10)
+    prof["rank_global"] = prof.index.map(t["imp"].set_index("feature")["rank"])
+
+    c1, c2 = st.columns(2)
+    with c1:
+        show(
+            barh(
+                prof.index.tolist(),
+                prof["signed"].tolist(),
+                f"Середній SHAP на відео креатора ({len(rows)} відео)",
+                "+ піднімає прогноз, − опускає",
+                signed=True,
+            )
+        )
+    with c2:
+        g = t["imp"].head(10)
+        show(
+            barh(
+                g["feature"].tolist(),
+                g["mean_abs_shap"].tolist(),
+                "Глобальний топ-10",
+                "середній |SHAP|",
+            )
+        )
+    common = len(set(prof.index[:5]) & set(t["imp"]["feature"].head(5)))
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Відео креатора в SHAP-вибірці", len(rows))
+    k2.metric("Збіг топ-5 з глобальним", f"{common}/5")
+    own = prof[prof["rank_global"] > 15]
+    k3.metric("Ознак з топ-10 поза глобальним топ-15", len(own))
+    if len(own):
+        st.caption(
+            "Специфічне для креатора: "
+            + "; ".join(f"{label(f)} (глобально #{int(r)})" for f, r in own["rank_global"].items())
+        )
+    st.caption("SHAP у log-переглядах відносно медіани креатора: 0.1 ≈ +10 % переглядів.")
+
+
+def tab_advice(examples: dict | None, aid: str) -> None:
+    st.subheader("💡 Персональні поради")
+    box = (
+        "<div style='background:#f0f4ff;padding:12px 16px;border-left:4px solid {c};"
+        "border-radius:4px;margin:8px 0'><b>{i}.</b> {t}</div>"
+    )
+    cached = examples["by_author"].get(aid) if examples else None
+    if cached is not None:
+        items = cached["items"]
+        meta = examples["meta"]
+        st.caption(
+            f"Готові тексти з `results/advice_examples.json` (провайдер: "
+            f"{meta.get('provider', '?')}, {meta.get('generated_at', '')[:10]}). Кожне "
+            "речення LLM автоматично перевірене на числа, ознаки й напрям; якщо перевірка "
+            "не пройшла — шаблон."
+        )
+    else:
+        adv = build_advice(aid, load_facts_inputs(str(ROOT)), use_llm=False)
+        items = [
+            {"text": txt, "source": "none" if adv.source == "none" else "template", "fact": None}
+            for txt in adv.items
+        ]
+        for it, f in zip(items, adv.facts):
+            it["fact"] = {
+                "source": f.source,
+                "effect_pct": f.effect_pct,
+                "n_videos": f.detail.get("n_train") or f.detail.get("n_videos"),
+            }
+        st.caption("Цього креатора немає серед готових прикладів — показано шаблонні поради.")
+
+    for i, it in enumerate(items, 1):
+        color = {"llm": "#1565C0", "template": "#6D4C41"}.get(it["source"], "#9E9E9E")
+        st.markdown(box.format(c=color, i=i, t=it["text"]), unsafe_allow_html=True)
+
+    facts = [it["fact"] for it in items if it.get("fact")]
+    if facts:
+        with st.expander("🔎 На яких перевірених фактах це базується"):
+            st.dataframe(
+                pd.DataFrame(facts).drop(columns=["template", "id"], errors="ignore"),
+                width="stretch",
+            )
+            st.caption(
+                "Синя смуга — текст LLM, коричнева — шаблон. Особисті факти пройшли "
+                "перестановковий тест (p ≤ 0.05 проти 19 перемішувань), SHAP-факти — з "
+                "фінальної глобальної моделі. Відсоток — середня різниця переглядів."
+            )
+    st.caption(
+        "Поради — це закономірності в даних, які варто перевірити експериментом, а не "
+        "гарантія результату. 965 з 1 437 креаторів не отримують порад: у них нічого не "
+        "пройшло перевірку надійності."
+    )
+
+
+def tab_video(t: dict, aid: str) -> None:
+    st.subheader("🎬 Прогноз для тестового відео")
+    preds = t["preds"][t["preds"]["author_id"] == aid].reset_index(drop=True)
+    if preds.empty:
+        st.info("Для цього креатора немає тестових відео.")
+        return
+    shap_rows = t["shap"][t["shap"]["author_id"] == aid].reset_index(drop=True)
+    pool = shap_rows if not shap_rows.empty else preds
+    key = f"video_{aid}"
+    if key not in st.session_state:
+        st.session_state[key] = 0
+    if st.button("🔀 Інше відео"):
+        st.session_state[key] = int(np.random.randint(0, len(pool)))
+    i = st.session_state[key] % len(pool)
+    vid = pool.iloc[i]["video_id"]
+    row = preds[preds["video_id"] == vid].iloc[0]
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Фактично (відносно медіани)", pct(row["y"]))
+    c2.metric("Прогноз: глобальний RF", pct(row["pred_global"]))
+    c3.metric("Прогноз: + зсув креатора", pct(row["pred_offset"]))
+    where = "SHAP-вибірці" if not shap_rows.empty else "тесті"
+    st.caption(f"Відео {i + 1} з {len(pool)} цього креатора в {where}.")
+
+    if shap_rows.empty:
+        st.info("SHAP для окремого відео є лише для креаторів із SHAP-вибірки (800 відео).")
+        return
+    feats = [c for c in t["shap"].columns if c not in ID_COLS]
+    sv = shap_rows.iloc[i][feats].astype(float)
+    top = sv.abs().sort_values(ascending=False).head(10).index.tolist()
+    c1, c2 = st.columns([1, 1])
+    with c1:
+        show(
+            barh(
+                top,
+                [sv[f] for f in top],
+                "Що підняло (зелене) чи опустило (червоне) прогноз",
+                "SHAP, log-перегляди",
+                signed=True,
+            )
+        )
+    with c2:
+        X = t["X"]
+        if X is not None:
+            xv = X[X["video_id"] == vid]
+            if not xv.empty:
+                st.markdown("**Значення цих ознак у відео**")
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "ознака": [label(f, 34) for f in top],
+                            "значення": [float(xv.iloc[0][f]) for f in top],
+                            "SHAP": [sv[f] for f in top],
+                        }
+                    ).style.format({"значення": "{:.2f}", "SHAP": "{:+.3f}"}),
+                    hide_index=True,
+                    width="stretch",
+                )
+
+
+# ------------------------------------------------------------------ #
+# Main                                                                #
 # ------------------------------------------------------------------ #
 
 
 def main() -> None:
-    st.set_page_config(
-        page_title="Creator Analytics",
-        page_icon="📊",
-        layout="wide",
-    )
+    st.set_page_config(page_title="Creator Analytics", page_icon="📊", layout="wide")
 
-    # --- Guard: required files ---
-    missing = [p for p in _REQUIRED if not p.exists()]
+    missing = [f for f in REQUIRED if not (RESULTS / f).exists()]
     if missing:
         st.error(
-            "Моделі ще не навчені або результати відсутні. "
-            "Запустіть: **`make reproduce`**\n\n"
-            f"Відсутні файли: {[str(p.relative_to(ROOT)) for p in missing]}"
+            "Немає файлів фінальної моделі в `results/`: "
+            + ", ".join(missing)
+            + ". Їх створює `scripts/run_final_model.py` (ноутбук 17)."
         )
         st.stop()
 
-    creator_stats = load_creator_stats(str(ROOT))
-    shap_df, global_importance, auth_test = load_shap_data(str(ROOT))
-    preds_global = load_predictions(str(ROOT))
-    shap_available = shap_df is not None
-
-    all_aids = sorted(creator_stats["author_id"].unique())
+    t = load_tables(str(ROOT))
     examples = load_examples(str(ROOT))
-    cached_ids = set(examples["by_author"]) if examples else set()
-    creator_labels = {aid: f"Creator {i+1:03d}" for i, aid in enumerate(all_aids)}
-    label_to_aid = {v: k for k, v in creator_labels.items()}
+    with_advice = set(examples["by_author"]) if examples else set()
+    with_shap = set(t["shap"]["author_id"])
+    n_test = t["preds"].groupby("author_id").size()
+    all_ids = sorted(n_test.index)
+    names = {aid: f"Креатор {i + 1:04d}" for i, aid in enumerate(all_ids)}
 
-    def _display_label(aid: str) -> str:
-        row = creator_stats[creator_stats["author_id"] == aid].iloc[0]
-        return f"{creator_labels[aid]} ({row['size_bin']}, {row['n_train']} train)"
-
-    # -------- Sidebar --------
     with st.sidebar:
         st.title("📊 Creator Analytics")
-        st.caption("Персоналізований аналіз контент-стратегії TikTok-креаторів на основі SHAP.")
-
-        only_cached = bool(cached_ids) and st.checkbox(
-            "Лише креатори з готовими порадами",
-            value=True,
-            help="Креатори з results/advice_examples.json — тексти згенеровані заздалегідь.",
-        )
-        shown_aids = [a for a in all_aids if str(a) in cached_ids] if only_cached else all_aids
-        display_options = [_display_label(aid) for aid in (shown_aids or all_aids)]
-        selected_display = st.selectbox("Оберіть креатора:", display_options, index=0)
-        selected_label = selected_display.split(" (")[0]
-        author_id = label_to_aid[selected_label]
-
-        meta_row = creator_stats[creator_stats["author_id"] == author_id].iloc[0]
-
-        with st.expander("ℹ️ Про модель"):
-            st.markdown(
-                "**Що робить модель?**\n\n"
-                "Модель прогнозує відносну популярність відео — наскільки воно "
-                "отримає більше або менше переглядів, ніж типове відео цього ж "
-                "автора.\n\n"
-                "Використовується **глобальна XGBoost-модель**, навчена на всіх "
-                "креаторах одночасно. SHAP пояснює, які ознаки вплинули на прогноз."
-            )
-
-        if not shap_available:
-            st.info(
-                "ℹ️ SHAP-дані ще не пораховані.\n\n"
-                "Щоб увімкнути вкладки SHAP і Рекомендації, виконайте NB07."
-            )
-
-    # -------- SHAP context (works without SHAP files) --------
-    n_train = int(meta_row["n_train"])
-    n_test = int(meta_row["n_test"])
-    size_bin = str(meta_row["size_bin"])
-
-    if shap_available and auth_test is not None:
-        creator_mask = auth_test == author_id
-        creator_shap_rows = shap_df[creator_mask.values]
-    else:
-        creator_shap_rows = None
-
-    ctx = build_shap_context(
-        author_id=author_id,
-        creator_shap_rows=creator_shap_rows,
-        global_importance=global_importance,
-        n_train=n_train,
-        n_test=n_test,
-        size_bin=size_bin,
-    )
-
-    # -------- Tabs --------
-    tab1, tab2, tab3 = st.tabs(["📊 SHAP-профіль", "💡 Рекомендації", "🎬 Відео"])
-
-    # ================================================================ #
-    # Tab 1 — SHAP profile                                             #
-    # ================================================================ #
-    with tab1:
-        st.subheader(f"{selected_label} — SHAP-профіль (глобальна модель)")
-
-        if not shap_available:
-            st.info(
-                "SHAP-дані ще не пораховані. "
-                "Запустіть NB07 (або відповідний скрипт), щоб побачити SHAP-профіль."
-            )
-        else:
-            col_l, col_r = st.columns(2)
-
-            creator_top10 = (
-                shap_df[auth_test == author_id].abs().mean().sort_values(ascending=False).head(10)
-            )
-            with col_l:
-                if len(creator_top10) > 0:
-                    fig = _bar_chart(
-                        creator_top10.index.tolist(),
-                        creator_top10.values.tolist(),
-                        "#1565C0",
-                        f"{selected_label} — топ ознаки",
-                    )
-                    st.pyplot(fig, width="stretch")
-                    plt.close(fig)
-
-            global_top10 = global_importance.head(10)
-            with col_r:
-                if len(global_top10) > 0:
-                    fig = _bar_chart(
-                        global_top10["feature"].tolist(),
-                        global_top10["mean_abs_shap"].tolist(),
-                        "#E53935",
-                        "Глобальна модель — топ ознаки",
-                    )
-                    st.pyplot(fig, width="stretch")
-                    plt.close(fig)
-
-            m1, m2 = st.columns(2)
-            m1.metric("Навчальних відео", n_train)
-            m2.metric("Збіг топ-5 з глобальною", f"{ctx.overlap_with_global}/5")
-
-            if not ctx.is_stable:
-                st.warning(
-                    f"⚠️ Цей креатор має лише **{n_train} навчальних відео** — "
-                    "замало для надійних персональних закономірностей. "
-                    "Розглядайте рекомендації як орієнтовні."
-                )
-
-    # ================================================================ #
-    # Tab 2 — Recommendations                                          #
-    # ================================================================ #
-    with tab2:
-        st.subheader("💡 Персональні рекомендації")
-
-        _BOX = (
-            "<div style='background:#f0f4ff;padding:12px 16px;border-left:4px solid {c};"
-            "border-radius:4px;margin:8px 0'><b>{i}.</b> {t}</div>"
-        )
-        cached = examples["by_author"].get(str(author_id)) if examples else None
-        if cached is not None:
-            items = cached["items"]
-            meta = examples["meta"]
-            st.caption(
-                f"Готові тексти з `results/advice_examples.json` "
-                f"(модель: {meta.get('model', '?')}, {meta.get('generated_at', '')[:10]}). "
-                "Кожне речення LLM автоматично перевірене; якщо перевірка не пройшла — шаблон."
-            )
-        else:
-            adv = build_advice(author_id, load_facts_inputs(str(ROOT)), use_llm=False)
-            items = [
-                {"text": t, "source": "none" if adv.source == "none" else "template", "fact": None}
-                for t in adv.items
-            ]
-            for it, f in zip(items, adv.facts):
-                it["fact"] = {
-                    "effect_pct": f.effect_pct,
-                    "source": f.source,
-                    "n_videos": f.detail.get("n_train") or f.detail.get("n_videos"),
-                }
-            st.caption("Цього креатора немає серед готових прикладів — показано шаблонні поради.")
-
-        for i, it in enumerate(items, 1):
-            color = {"llm": "#1565C0", "template": "#6D4C41"}.get(it["source"], "#9E9E9E")
-            st.markdown(_BOX.format(c=color, i=i, t=it["text"]), unsafe_allow_html=True)
-
-        facts = [it["fact"] for it in items if it.get("fact")]
-        if facts:
-            with st.expander("🔎 На яких перевірених фактах це базується"):
-                st.dataframe(
-                    pd.DataFrame(facts).drop(columns=["template", "id"], errors="ignore"),
-                    width="stretch",
-                )
-                st.caption(
-                    "Синя смуга — текст LLM, коричнева — шаблон. Особисті факти пройшли "
-                    "перестановковий тест (p ≤ 0.05 проти 19 перемішувань), SHAP-факти — з "
-                    "фінальної глобальної моделі. Відсоток — середня різниця переглядів."
-                )
-
         st.caption(
-            "Поради — це закономірності в даних, які варто перевірити експериментом, "
-            "а не гарантія конкретних результатів."
+            "Персоналізований аналіз перформансу TikTok-креаторів: глобальний Random Forest, "
+            "персональні поправки, SHAP і перевірені поради."
         )
-
-    # ================================================================ #
-    # Tab 3 — Video predictions                                         #
-    # ================================================================ #
-    with tab3:
-        st.subheader("🎬 Прогноз для конкретного відео")
-
-        if preds_global is not None:
-            creator_preds = preds_global[preds_global["author_id"] == author_id].reset_index(
-                drop=True
-            )
+        mode = st.radio(
+            "Показати креаторів",
+            ["з готовими порадами", "з SHAP-профілем", "усіх"],
+            index=0 if with_advice else 1,
+        )
+        if mode == "з готовими порадами" and with_advice:
+            ids = [a for a in all_ids if a in with_advice]
+        elif mode == "з SHAP-профілем":
+            ids = [a for a in all_ids if a in with_shap]
         else:
-            creator_preds = pd.DataFrame()
+            ids = all_ids
 
-        if len(creator_preds) == 0:
-            st.info(
-                "Прогнози для цього креатора відсутні. "
-                "Запустіть NB04 або NB07 для генерації predictions_global.parquet."
-            )
-        else:
-            n_videos = len(creator_preds)
-            if f"video_idx_{author_id}" not in st.session_state:
-                st.session_state[f"video_idx_{author_id}"] = 0
+        def fmt(aid: str) -> str:
+            tags = ("💡" if aid in with_advice else "") + ("🔍" if aid in with_shap else "")
+            return f"{names[aid]} · {n_test[aid]} тест. відео {tags}"
 
-            if st.button("🔀 Інше відео"):
-                st.session_state[f"video_idx_{author_id}"] = int(np.random.randint(0, n_videos))
+        aid = st.selectbox("Креатор", ids, format_func=fmt)
+        k1, k2 = st.columns(2)
+        k1.metric("Тестових відео", int(n_test[aid]))
+        if t["n_train"] is not None and aid in t["n_train"].index:
+            k2.metric("Навчальних відео", int(t["n_train"][aid]))
+        st.caption("💡 є готові поради · 🔍 є у SHAP-вибірці. ID креаторів не показуються.")
 
-            video_idx = st.session_state[f"video_idx_{author_id}"]
-            row = creator_preds.iloc[video_idx]
-            y_true = float(row["y_true"])
-            y_pred = float(row["y_pred"])
-            error = y_pred - y_true
-
-            vc1, vc2, vc3 = st.columns(3)
-            vc1.metric("Фактичний результат (відн.)", f"{y_true:+.3f}")
-            vc2.metric("Прогноз (глобальна модель)", f"{y_pred:+.3f}")
-            vc3.metric("Похибка", f"{error:+.3f}")
-
-            st.caption(f"Відео {video_idx + 1} з {n_videos} тест-відео цього креатора.")
-
-            # Per-video SHAP from global model
-            if not shap_available:
-                st.info("SHAP для окремих відео з'явиться після запуску NB07.")
-            else:
-                try:
-                    creator_shap_vids = shap_df[(auth_test == author_id).values]
-                    if len(creator_shap_vids) > 0:
-                        vid_i = video_idx % len(creator_shap_vids)
-                        shap_row = creator_shap_vids.iloc[vid_i]
-                        top10_idx = shap_row.abs().sort_values(ascending=False).head(10).index
-                        fig = _signed_bar_chart(
-                            list(top10_idx),
-                            [float(shap_row[f]) for f in top10_idx],
-                        )
-                        st.pyplot(fig, width="stretch")
-                        plt.close(fig)
-                except Exception as exc:
-                    st.warning(f"Не вдалося відобразити SHAP: {exc}")
+    tabs = st.tabs(["📈 Модель", "🔍 SHAP-профіль", "💡 Поради", "🎬 Відео"])
+    with tabs[0]:
+        tab_model(t)
+    with tabs[1]:
+        tab_profile(t, aid, names[aid])
+    with tabs[2]:
+        tab_advice(examples, aid)
+    with tabs[3]:
+        tab_video(t, aid)
 
 
 if __name__ == "__main__":
