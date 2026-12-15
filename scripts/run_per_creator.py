@@ -88,6 +88,9 @@ def main() -> None:
         n_shuffles=args.n_shuffles,
     )
     folds_table = res.pop("folds_table")
+    res["variance"] = pcr.variance_share_creator(train)
+    mt = pcr.metrics_table(folds_table, res["verdicts"])
+    res["metrics_mean_over_folds"] = mt.reset_index().to_dict(orient="records")
     Path("results").mkdir(exist_ok=True)
     folds_table.to_csv("results/per_creator_folds.csv", index=False)
     res["k_offset"], res["n_shuffles"], res["alphas"] = (
@@ -114,6 +117,50 @@ def main() -> None:
             f"{v['d_vs_null']!s:40s} {v['excess_share']!s:14s} "
             f"{v['verdict_all_folds']} / {v['verdict_folds_without_1']}"
         )
+
+    v_ = res["variance"]
+    print(
+        f"\nVariance of log-views: {v_['share_between_creators']:.1%} between creators, "
+        f"{v_['share_within_creators']:.1%} within (what the per-video models try to explain)"
+    )
+    print(
+        "\nMetrics on the relative target, mean over folds (group rows at their alpha):"
+    )
+    print(mt.to_string())
+
+    # which advice can be trusted: permutation test per creator x feature, last fold
+    k_last = cfg["cv"]["n_splits"]
+    cache_ = Path(args.cache_dir)
+    rel_rows, rel_sum = [], []
+    for v in res["verdicts"]:
+        if v["variant"] == "+all":
+            continue
+        t0_ = time.time()
+        rel, summ = pcr.reliability(
+            cache_ / f"fold{k_last}.parquet",
+            cache_ / f"fold{k_last}.json",
+            v["variant"][1:],
+            v["alpha"],
+            args.k_offset,
+        )
+        rel.insert(0, "variant", v["variant"])
+        rel_rows.append(rel)
+        rel_sum.append(summ)
+        print(
+            f"  reliability {v['variant']:10s} pairs {summ['share_pairs_reliable']:.1%} "
+            f"(null {summ['share_pairs_reliable_null']:.1%}), creators with advice "
+            f"{summ['share_creators_with_advice']:.1%} (null "
+            f"{summ['share_creators_with_advice_null']:.1%}); val: better than offset "
+            f"{summ['val_share_better_with_advice']} with advice vs "
+            f"{summ['val_share_better_without_advice']} without  ({time.time() - t0_:.0f}s)"
+        )
+    res["reliability_last_fold"] = rel_sum
+    pd.concat(rel_rows, ignore_index=True).round(5).to_csv(
+        "results/per_creator_reliability.csv", index=False
+    )
+    Path(args.out).write_text(
+        json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
 
     # slopes per creator on the last fold (most data), for the advice part
     k = cfg["cv"]["n_splits"]

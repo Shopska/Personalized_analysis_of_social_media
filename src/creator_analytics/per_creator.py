@@ -268,6 +268,55 @@ def per_creator_rmse(
     return np.sqrt(m[s.size() >= min_rows])
 
 
+def business_metrics(
+    y: np.ndarray, pred: np.ndarray, authors: np.ndarray, min_rows: int = 5
+) -> dict:
+    """Metrics that match the product question, on the val rows of one fold.
+
+    ``y`` is the fold-relative target (log-views minus the creator's train median), so
+    ``y > 0`` = the video beat the creator's usual level.
+
+    - ``auc_beats_median``: AUC of ``pred`` for ``y > 0`` (0.5 = coin flip);
+    - ``median_creator_spearman``: median over creators (≥ ``min_rows`` val videos) of the
+      Spearman correlation between ``pred`` and ``y`` — does the model order one
+      creator's videos right?
+    - ``top25_hit_rate``: per creator, the quarter of val videos with the highest
+      ``pred``; share of them that beat the creator's median (compare with
+      ``base_rate``, the share of all val videos that do);
+    - ``rmse_trimmed``: RMSE without the 1 % of videos with the largest ``|y|`` (viral
+      outliers dominate the plain RMSE).
+    """
+    from sklearn.metrics import roc_auc_score
+
+    y, pred = np.asarray(y, float), np.asarray(pred, float)
+    hit = y > 0
+    auc = float(roc_auc_score(hit, pred)) if 0 < hit.sum() < len(hit) else float("nan")
+    df = pd.DataFrame({"a": authors, "y": y, "p": pred})
+    n = df.groupby("a")["y"].transform("size")
+    d = df[n >= min_rows].copy()
+    d["ry"] = d.groupby("a")["y"].rank()
+    d["rp"] = d.groupby("a")["p"].rank()
+    g = d.groupby("a")
+    d["cy"] = d["ry"] - g["ry"].transform("mean")
+    d["cp"] = d["rp"] - g["rp"].transform("mean")
+    num = (d["cy"] * d["cp"]).groupby(d["a"]).sum()
+    den = np.sqrt(
+        (d["cy"] ** 2).groupby(d["a"]).sum() * (d["cp"] ** 2).groupby(d["a"]).sum()
+    )
+    rho = (num / den.replace(0, np.nan)).dropna()
+    k = np.maximum(1, np.round(df.groupby("a")["y"].transform("size") / 4))
+    top = df.groupby("a")["p"].rank(ascending=False, method="first") <= k
+    cut = np.quantile(np.abs(y), 0.99)
+    keep = np.abs(y) <= cut
+    return {
+        "auc_beats_median": auc,
+        "median_creator_spearman": float(rho.median()) if len(rho) else float("nan"),
+        "top25_hit_rate": float(hit[top.to_numpy()].mean()),
+        "base_rate": float(hit.mean()),
+        "rmse_trimmed": _rmse((y - pred)[keep]),
+    }
+
+
 def score_fold(
     frame: pd.DataFrame,
     groups: dict[str, list[str]],
@@ -295,23 +344,30 @@ def score_fold(
     m0 = creator_corrections(r_tr, a_tr, None, a_va, None, k_offset=k_offset)[0.0]
     e_m0 = e_global - m0
     pc_m0 = per_creator_rmse(e_m0, a_va, min_val_rows)
-    rows.append({"variant": "global", "alpha": np.nan, "rmse": _rmse(e_global)})
-    rows.append({"variant": "M0", "alpha": np.nan, "rmse": _rmse(e_m0)})
+    rows.append(
+        {"variant": "global", "alpha": np.nan, "rmse": _rmse(e_global)}
+        | business_metrics(y_va, b_va, a_va)
+    )
+    rows.append(
+        {"variant": "M0", "alpha": np.nan, "rmse": _rmse(e_m0)}
+        | business_metrics(y_va, b_va + m0, a_va)
+    )
 
     def add(name, corr_by_alpha, n_cols, null_of=None):
         for a, corr in corr_by_alpha.items():
             e = e_m0 - (corr - m0)  # corr already includes the offset
             pc = per_creator_rmse(e, a_va, min_val_rows)
-            rows.append(
-                {
-                    "variant": name,
-                    "alpha": a,
-                    "rmse": _rmse(e),
-                    "n_cols": n_cols,
-                    "share_better_vs_M0": float((pc < pc_m0.loc[pc.index]).mean()),
-                    "null_of": null_of,
-                }
-            )
+            row = {
+                "variant": name,
+                "alpha": a,
+                "rmse": _rmse(e),
+                "n_cols": n_cols,
+                "share_better_vs_M0": float((pc < pc_m0.loc[pc.index]).mean()),
+                "null_of": null_of,
+            }
+            if null_of is None:  # the extra metrics only for real variants (speed)
+                row |= business_metrics(y_va, b_va + corr, a_va)
+            rows.append(row)
 
     all_cols = sorted({c for cols in groups.values() for c in cols})
     variants = {g: cols for g, cols in groups.items() if cols}
@@ -345,6 +401,9 @@ def score_fold(
         rows.extend(nr.to_dict(orient="records"))
     out = pd.DataFrame(rows)
     out["n_val"] = len(va)
+    # R² on the val rows: share of the variance of the relative target explained
+    out["var_y"] = float(np.var(y_va))
+    out["r2"] = 1 - out["rmse"] ** 2 / out["var_y"]
     out["n_creators_scored"] = len(pc_m0)
     return out
 
@@ -523,3 +582,137 @@ def coefficients(
         .merge(n, left_on="author_id", right_index=True)
         .merge(offsets, left_on="author_id", right_index=True)
     )
+
+
+# ── Which advice can be trusted? ─────────────────────────────────────────────
+
+
+def reliability(
+    cache_file: str | Path,
+    meta_file: str | Path,
+    group: str,
+    alpha: float,
+    k_offset: float = 5.0,
+    n_null: int = 19,
+    seed: int = 42,
+    min_val_rows: int = 3,
+) -> tuple[pd.DataFrame, dict]:
+    """Per creator × feature: is the slope outside what shuffled data gives?
+
+    For every creator the group's rows are permuted ``n_null`` times within the
+    creator's train rows and the slopes refitted (same ``alpha``). A slope is
+    ``reliable`` if its absolute value is larger than every shuffled one: a permutation
+    test with p = 1 / (n_null + 1) = 0.05 for ``n_null = 19``.
+
+    Checks returned in the summary:
+
+    - ``share_pairs_reliable`` vs ``share_pairs_reliable_null`` — the same rule applied
+      to one more shuffle that plays the role of the real data (≈ 5 % by design);
+    - ``share_creators_with_advice`` (≥ 1 reliable feature) vs its null;
+    - out-of-sample check on the fold's val rows: share of creators where the group
+      beats the offset-only model, for creators **with** reliable advice vs **without**.
+      If the filter works, the first share is higher.
+    """
+    frame = pd.read_parquet(cache_file)
+    meta = json.loads(Path(meta_file).read_text(encoding="utf-8"))
+    cols = meta["groups"][group]
+    tr, va = frame[frame["role"].eq("train")], frame[frame["role"].eq("val")]
+    r_tr = (tr["y"] - tr["base"]).to_numpy(float)
+    a_tr, a_va = tr["author_id"].to_numpy(), va["author_id"].to_numpy()
+    Z_tr, Z_va = tr[cols].to_numpy(float), va[cols].to_numpy(float)
+    rng = np.random.default_rng(seed)
+
+    def fit(shuffle):
+        corr, coefs, _ = creator_corrections(
+            r_tr,
+            a_tr,
+            Z_tr,
+            a_va,
+            Z_va,
+            [alpha],
+            k_offset,
+            shuffle_rng=rng if shuffle else None,
+            return_coefs=True,
+        )
+        return corr[float(alpha)], coefs.set_index(["author_id", "feature_idx"])["coef"]
+
+    corr_real, real = fit(False)
+    nulls = pd.concat([fit(True)[1] for _ in range(n_null + 1)], axis=1).abs()
+    fake = nulls.iloc[:, 0]  # one shuffle plays "real": the false-positive rate
+    null_max = nulls.iloc[:, 1:].max(axis=1)
+    p = (1 + nulls.iloc[:, 1:].ge(real.abs(), axis=0).sum(axis=1)) / (n_null + 1)
+
+    out = pd.DataFrame(
+        {"coef": real, "p_value": p, "reliable": real.abs() > null_max}
+    ).reset_index()
+    out["feature"] = [cols[j] for j in out["feature_idx"]]
+    n_train = tr.groupby("author_id").size().rename("n_train")
+    out = out.drop(columns="feature_idx").merge(
+        n_train, left_on="author_id", right_index=True
+    )
+    fake_rel = (fake > null_max).groupby(level=0).any()
+
+    # out of sample: does the group beat the offset on the val rows of the creator?
+    y_va, b_va = va["y"].to_numpy(float), va["base"].to_numpy(float)
+    m0 = creator_corrections(r_tr, a_tr, None, a_va, None, k_offset=k_offset)[0.0]
+    pc_g = per_creator_rmse(y_va - b_va - corr_real, a_va, min_val_rows)
+    pc_0 = per_creator_rmse(y_va - b_va - m0, a_va, min_val_rows)
+    better = pc_g < pc_0.loc[pc_g.index]
+    has = (
+        out.groupby("author_id")["reliable"]
+        .any()
+        .reindex(better.index, fill_value=False)
+    )
+    summary = {
+        "group": group,
+        "alpha": float(alpha),
+        "n_creators": int(out["author_id"].nunique()),
+        "share_pairs_reliable": float(out["reliable"].mean()),
+        "share_pairs_reliable_null": float((fake > null_max).mean()),
+        "share_creators_with_advice": float(
+            out.groupby("author_id")["reliable"].any().mean()
+        ),
+        "share_creators_with_advice_null": float(fake_rel.mean()),
+        "val_share_better_with_advice": float(better[has].mean())
+        if has.any()
+        else None,
+        "val_share_better_without_advice": float(better[~has].mean())
+        if (~has).any()
+        else None,
+        "n_val_creators_with_advice": int(has.sum()),
+    }
+    return out, summary
+
+
+METRIC_COLS = (
+    "rmse",
+    "r2",
+    "rmse_trimmed",
+    "auc_beats_median",
+    "median_creator_spearman",
+    "top25_hit_rate",
+    "base_rate",
+)
+
+
+def metrics_table(folds_table: pd.DataFrame, verdict_rows: list[dict]) -> pd.DataFrame:
+    """Mean over folds of every metric: global, M0, and each group at its chosen alpha."""
+    ft = folds_table
+    picks = [ft["variant"].isin(["global", "M0"])]
+    for v in verdict_rows:
+        picks.append(ft["variant"].eq(v["variant"]) & ft["alpha"].eq(v["alpha"]))
+    sel = ft[np.logical_or.reduce(picks)]
+    cols = [c for c in METRIC_COLS if c in sel.columns]
+    order = ["global", "M0"] + [v["variant"] for v in verdict_rows]
+    return sel.groupby("variant")[cols].mean().reindex(order).round(4)
+
+
+def variance_share_creator(train: pd.DataFrame) -> dict:
+    """How much of the variance of log-views is just "which creator" (train rows)."""
+    y = train["target_abs"].astype(float)
+    means = y.groupby(train["author_id"]).transform("mean")
+    return {
+        "var_target_abs": float(y.var()),
+        "share_between_creators": float(means.var() / y.var()),
+        "share_within_creators": float((y - means).var() / y.var()),
+    }

@@ -210,3 +210,30 @@ def test_build_exclude_groups_keeps_candidates_and_drops_step7_groups():
     # timing not a candidate -> dropped from the build like the other step-7 groups
     out = pcr.build_exclude_groups(cfg, ["hooks"])
     assert "timing" in out and "hooks" not in out
+
+
+def test_reliability_flags_real_slopes_and_not_noise(tmp_path):
+    f = _frame(n_creators=60, n_tr=120, n_va=20)
+    f.to_parquet(tmp_path / "f.parquet", index=False)
+    (tmp_path / "f.json").write_text('{"groups": {"sig": ["sig"], "noise": ["noise"]}}')
+    _, s_sig = pcr.reliability(tmp_path / "f.parquet", tmp_path / "f.json", "sig", 10.0)
+    _, s_noise = pcr.reliability(
+        tmp_path / "f.parquet", tmp_path / "f.json", "noise", 10.0
+    )
+    assert s_sig["share_pairs_reliable"] > 0.8
+    assert s_noise["share_pairs_reliable"] < 0.15
+    assert s_noise["share_pairs_reliable_null"] < 0.15
+    assert s_sig["val_share_better_with_advice"] > 0.6
+
+
+def test_business_metrics_perfect_and_random():
+    rng = np.random.default_rng(0)
+    a = np.repeat(np.arange(50), 20)
+    y = rng.normal(size=len(a))
+    good = pcr.business_metrics(y, y, a)
+    assert good["auc_beats_median"] == pytest.approx(1.0)
+    assert good["median_creator_spearman"] == pytest.approx(1.0)
+    assert good["top25_hit_rate"] > 0.95
+    rnd = pcr.business_metrics(y, rng.normal(size=len(a)), a)
+    assert 0.4 < rnd["auc_beats_median"] < 0.6
+    assert abs(rnd["top25_hit_rate"] - rnd["base_rate"]) < 0.08
