@@ -134,11 +134,41 @@ fe_eval:
   step7_summary_path: results/fe_step7.json
   step7_smoke_creators: null   # smoke test only: random subset of N creators (NB15 QUICK)
 
+per_creator:
+  # Plan step 8 (scripts/run_per_creator.py, notebook 16): global RF + per-creator offset
+  # and ridge slopes on its OOB residuals, with a shuffled control (per_creator.py).
+  groups: [hooks, trends, form, emotions, timing]    # rejected for the global RF
+  global_drop_groups: [timing, transcript, hashtags] # dropped by the step-7 ablation (NB15)
+  alphas: [10, 30, 100, 300, 1000, 3000, 10000]      # run 1 had 3..300: 300 won everywhere
+  k_offset: 5
+  n_shuffles: 3
+  cache_dir: data/interim/per_creator
+
 tuning:
   n_iter_rf: 10
   n_iter_xgb: 15
   n_iter_lgbm: 15
   rf_subsample_n: 50000
+
+# LLM layer (recommend.build_advice, scripts/generate_advice_examples.py).
+# The LLM only rephrases checked facts; every sentence is re-checked and replaced by its
+# template if it fails. Switch the provider here (one line) or with LLM_PROVIDER=... .
+llm:
+  provider: gemini          # gemini | groq | anthropic | templates (no LLM, offline)
+  fallback: [groq]          # tried when the provider fails (429 quota, timeout); needs its key
+  models:                   # model names change often — update here if one is retired
+    gemini: gemini-flash-lite-latest # lite: higher free quota, less "thinking"; key: GEMINI_API_KEY, aistudio.google.com/apikey (free)
+    groq: llama-3.3-70b-versatile    # key: GROQ_API_KEY, console.groq.com/keys (free)
+    anthropic: claude-haiku-4-5      # key: ANTHROPIC_API_KEY (paid)
+  temperature: 0.2
+  max_tokens: 8192          # "thinking" models (Gemini Flash) count reasoning tokens here too
+  timeout_s: 120
+  max_retries: 2            # retries on 429 / 5xx with backoff, then fallback, then templates
+  examples:                 # pre-generated advice for the demo / defense
+    path: results/advice_examples.json
+    n_creators: 40          # creators with checked advice
+    n_no_advice: 5          # creators without, to show the honest "no advice" text
+    sleep_s: 4.0            # pause between calls (free-tier requests-per-minute limit)
 
 model:
   active: null   # заповните, коли з'являться моделі
