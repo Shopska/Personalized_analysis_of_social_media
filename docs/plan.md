@@ -35,6 +35,6 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 4 | Step 0 baseline on the new target — **skipped: baseline already on target_rel** | AS |
 | 5 | Form/drift groups in the harness, re-run on the new target — **done — form and drift rejected (NB14)** | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks — **done (NB13): `follower_growth` kept (ΔCV RMSE −0.0015, better in 4/4 folds); `trends` and `hooks` dropped (worse in 4/4)** | OK |
-| 7 | Ablation, re-tune RF, `feature_spec.json` | OK |
+| 7 | Ablation, re-tune RF, `feature_spec.json` — **ablation done (NB15): `timing`, `transcript`, `hashtags` dropped, 10 groups kept (CV RMSE 0.9971 → 0.9965); re-tune and `feature_spec.json` next** | OK |
 | 8 | Per-creator vs global, emotions in per-creator, SHAP | OK |
 | 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
