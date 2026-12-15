@@ -15,6 +15,7 @@ The test split is never touched here: all choices are made on CV only.
 
 Public API:
     resolve_features   – spec features minus excluded groups / features
+    harness_groups     – groups a candidate can add (main groups + form / drift)
     cv_per_fold        – per-fold CV metrics of the fixed RF on a feature list
     compare_folds      – fold-by-fold Δ vs the baseline and a verdict
     save_baseline / load_baseline / check_same_folds
@@ -67,6 +68,16 @@ def resolve_features(
     kept = [f for f in spec["features"] if f not in drop]
     dropped = [f for f in spec["features"] if f in drop]
     return kept, dropped
+
+
+def harness_groups(spec: dict) -> dict[str, list[str]]:
+    """Groups a candidate can add: the main set's groups plus the groups that only live in
+    extra feature sets (``spec["feature_sets"]``, e.g. ``form`` and ``drift``)."""
+    groups = {g: list(f) for g, f in spec["groups"].items()}
+    for fset in (spec.get("feature_sets") or {}).values():
+        for g, feats in fset["groups"].items():
+            groups.setdefault(g, list(feats))
+    return groups
 
 
 def emotion_features(spec: dict) -> list[str]:
