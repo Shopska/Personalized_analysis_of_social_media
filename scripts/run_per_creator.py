@@ -30,32 +30,26 @@ ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT / "src"))
 
-import numpy as np
-import pandas as pd
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 
-from creator_analytics import fe_eval
-from creator_analytics import features as fe
-from creator_analytics import per_creator as pcr
-from creator_analytics.config import load_config
+from creator_analytics import fe_eval  # noqa: E402
+from creator_analytics import features as fe  # noqa: E402
+from creator_analytics import per_creator as pcr  # noqa: E402
+from creator_analytics.config import load_config  # noqa: E402
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawTextHelpFormatter
-    )
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--config", default="config/default.yaml")
     p.add_argument("--groups", nargs="+", help="default: config per_creator.groups")
     p.add_argument("--cache-dir", help="default: config per_creator.cache_dir")
     p.add_argument("--n-shuffles", type=int, help="default: config per_creator")
     p.add_argument("--k-offset", type=float, help="default: config per_creator")
     p.add_argument("--out", default="results/per_creator_step8.json")
-    p.add_argument(
-        "--no-log", action="store_true", help="do not append to fe_experiments.csv"
-    )
+    p.add_argument("--no-log", action="store_true", help="do not append to fe_experiments.csv")
     args = p.parse_args()
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     cfg = load_config(args.config)
     pc = cfg.get("per_creator") or {}
@@ -100,13 +94,9 @@ def main() -> None:
     )
     res["global_excluded_groups"] = pcr.build_exclude_groups(cfg, args.groups)
     res["seconds"] = round(time.time() - t0)
-    Path(args.out).write_text(
-        json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    Path(args.out).write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(
-        f"\nM0 (creator offset) − global RF, RMSE per fold: {res['M0_vs_global_per_fold']}"
-    )
+    print(f"\nM0 (creator offset) − global RF, RMSE per fold: {res['M0_vs_global_per_fold']}")
     print(
         f"{'variant':12s} {'alpha':>6s} {'cols':>4s}  {'Δ vs M0 per fold':40s} "
         f"{'Δ vs shuffled':40s} excess share   verdict (all / w/o fold 1)"
@@ -123,9 +113,7 @@ def main() -> None:
         f"\nVariance of log-views: {v_['share_between_creators']:.1%} between creators, "
         f"{v_['share_within_creators']:.1%} within (what the per-video models try to explain)"
     )
-    print(
-        "\nMetrics on the relative target, mean over folds (group rows at their alpha):"
-    )
+    print("\nMetrics on the relative target, mean over folds (group rows at their alpha):")
     print(mt.to_string())
 
     # which advice can be trusted: permutation test per creator x feature, last fold
@@ -158,9 +146,7 @@ def main() -> None:
     pd.concat(rel_rows, ignore_index=True).round(5).to_csv(
         "results/per_creator_reliability.csv", index=False
     )
-    Path(args.out).write_text(
-        json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    Path(args.out).write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # slopes per creator on the last fold (most data), for the advice part
     k = cfg["cv"]["n_splits"]
@@ -198,8 +184,7 @@ def main() -> None:
         )
         for v in res["verdicts"]:
             real = folds_table[
-                folds_table["variant"].eq(v["variant"])
-                & folds_table["alpha"].eq(v["alpha"])
+                folds_table["variant"].eq(v["variant"]) & folds_table["alpha"].eq(v["alpha"])
             ].sort_values("fold")["rmse"]
             fe_eval.append_log(
                 cfg["fe_eval"]["log_path"],

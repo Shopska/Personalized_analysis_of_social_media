@@ -54,9 +54,7 @@ def test_shuffled_null_has_no_signal_and_real_slopes_are_found():
 def test_offset_is_shrunk_for_small_creators():
     a = np.array(["a"] * 2 + ["b"] * 200)
     r = np.ones(len(a))
-    corr = pcr.creator_corrections(
-        r, a, None, np.array(["a", "b"]), None, k_offset=5.0
-    )[0.0]
+    corr = pcr.creator_corrections(r, a, None, np.array(["a", "b"]), None, k_offset=5.0)[0.0]
     assert corr[0] == pytest.approx(2 / 7)
     assert corr[1] == pytest.approx(200 / 205)
 
@@ -98,9 +96,7 @@ def test_coefficients_recover_the_creator_slope_sign(tmp_path):
     f = _frame(n_creators=40, n_tr=200)
     f.to_parquet(tmp_path / "f.parquet", index=False)
     (tmp_path / "f.json").write_text('{"groups": {"g_signal": ["sig"]}}')
-    c = pcr.coefficients(
-        tmp_path / "f.parquet", tmp_path / "f.json", "g_signal", alpha=10.0
-    )
+    c = pcr.coefficients(tmp_path / "f.parquet", tmp_path / "f.json", "g_signal", alpha=10.0)
     tr = f[f["role"].eq("train")]
     true_sign = tr.groupby("author_id").apply(
         lambda d: np.sign(np.polyfit(d["sig"], d["y"], 1)[0]), include_groups=False
@@ -126,9 +122,7 @@ def _train_and_folds(n_creators=30, n=40, seed=0):
         }
     ).astype("float32")
     target_abs = 5 + X["f1"] + rng.normal(0, 1, size=len(a))
-    train = pd.DataFrame(
-        {"author_id": a, "target_abs": target_abs, "video_id": np.arange(len(a))}
-    )
+    train = pd.DataFrame({"author_id": a, "target_abs": target_abs, "video_id": np.arange(len(a))})
     folds = []
     for cut in (24, 28, 32, 36):
         tr, va = np.flatnonzero(t < cut), np.flatnonzero((t >= cut) & (t < cut + 4))
@@ -179,14 +173,10 @@ def test_run_caches_folds_and_resumes(tmp_path):
     cfg = {
         "seed": 0,
         "cv": {"n_splits": 4},
-        "features": {
-            "exclude_groups": ["emotions", "hooks", "drift", "follower_growth"]
-        },
+        "features": {"exclude_groups": ["emotions", "hooks", "drift", "follower_growth"]},
         "fe_eval": {"rf_params": {"n_estimators": 20, "min_samples_leaf": 3}},
     }
-    out = pcr.run(
-        cfg, train, cache_dir=tmp_path, fold_data_fn=fold_data_fn, n_shuffles=1
-    )
+    out = pcr.run(cfg, train, cache_dir=tmp_path, fold_data_fn=fold_data_fn, n_shuffles=1)
     assert calls == [["drift", "transcript", "hashtags"]]
     assert len(list(tmp_path.glob("fold*.parquet"))) == 4
     v = {r["variant"] for r in out["verdicts"]}
@@ -198,14 +188,10 @@ def test_run_caches_folds_and_resumes(tmp_path):
 
 def test_build_exclude_groups_keeps_candidates_and_drops_step7_groups():
     cfg = {
-        "features": {
-            "exclude_groups": ["emotions", "form", "drift", "hooks", "trends"]
-        },
+        "features": {"exclude_groups": ["emotions", "form", "drift", "hooks", "trends"]},
         "per_creator": {"global_drop_groups": ["timing", "transcript", "hashtags"]},
     }
-    out = pcr.build_exclude_groups(
-        cfg, ["hooks", "trends", "form", "emotions", "timing"]
-    )
+    out = pcr.build_exclude_groups(cfg, ["hooks", "trends", "form", "emotions", "timing"])
     assert out == ["drift", "transcript", "hashtags"]
     # timing not a candidate -> dropped from the build like the other step-7 groups
     out = pcr.build_exclude_groups(cfg, ["hooks"])
@@ -217,9 +203,7 @@ def test_reliability_flags_real_slopes_and_not_noise(tmp_path):
     f.to_parquet(tmp_path / "f.parquet", index=False)
     (tmp_path / "f.json").write_text('{"groups": {"sig": ["sig"], "noise": ["noise"]}}')
     _, s_sig = pcr.reliability(tmp_path / "f.parquet", tmp_path / "f.json", "sig", 10.0)
-    _, s_noise = pcr.reliability(
-        tmp_path / "f.parquet", tmp_path / "f.json", "noise", 10.0
-    )
+    _, s_noise = pcr.reliability(tmp_path / "f.parquet", tmp_path / "f.json", "noise", 10.0)
     assert s_sig["share_pairs_reliable"] > 0.8
     assert s_noise["share_pairs_reliable"] < 0.15
     assert s_noise["share_pairs_reliable_null"] < 0.15

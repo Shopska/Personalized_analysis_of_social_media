@@ -13,7 +13,8 @@ Writes:
     results/final_test_metrics.csv             one row per model on test
     results/final_test_predictions.parquet     video_id, author_id, y, global / +offset predictions
     results/per_creator_reliability_final.csv  personal slopes on all train, checked on test
-    results/shap_final_test.parquet            SHAP of the global RF (ids, y, pred, one column per feature)
+    results/shap_final_test.parquet            SHAP of the global RF
+                                               (ids, y, pred, one column per feature)
     results/shap_final_X.parquet               feature values of the same rows
     results/shap_final_importance.csv          mean |SHAP| and direction per feature
 """
@@ -32,13 +33,13 @@ ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT / "src"))
 
-import joblib
-import pandas as pd
+import joblib  # noqa: E402
+import pandas as pd  # noqa: E402
 
-from creator_analytics import features as fe
-from creator_analytics import final_model as fm
-from creator_analytics import per_creator as pcr
-from creator_analytics.config import load_config
+from creator_analytics import features as fe  # noqa: E402
+from creator_analytics import final_model as fm  # noqa: E402
+from creator_analytics import per_creator as pcr  # noqa: E402
+from creator_analytics.config import load_config  # noqa: E402
 
 logger = logging.getLogger("final")
 

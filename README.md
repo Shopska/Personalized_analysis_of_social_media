@@ -30,10 +30,13 @@ We want to predict how well a creator's video will perform **compared to that cr
 | Global baseline models + feature group ablation | ✅ done |
 | Leakage audit → switch to a chronological split with embargo | ✅ done (NB08–09) |
 | Drift features and a rolling target (attempts to fix per-creator bias) | ✅ done, negative result (NB11–12, NB14) |
-| New features: follower growth, sound/hashtag trends, hooks | ⏳ in progress |
-| Final feature set, per-creator models vs global, SHAP | ⏳ next |
-| LLM recommendations (checked facts → LLM → automatic check, NB18) | ✅ code; examples to generate |
-| Demo app (rebuild on the final model) | ⏳ optional |
+| New features: follower growth, sound/hashtag trends, hooks | ✅ done (NB13); `follower_growth` kept, `trends` and `hooks` moved to per-creator candidates |
+| Final feature set (leave-one-group-out ablation) | ✅ done (NB15); `timing`, `transcript`, `hashtags` dropped from the global RF |
+| Per-creator corrections vs global model | ✅ done (NB16, chrono CV) |
+| Final model on test, SHAP, profiles of 5 focus creators | ✅ done (NB17) |
+| LLM recommendations (checked facts → LLM → automatic check) | ✅ done (NB18), pre-generated examples in `results/advice_examples.json` |
+| Demo app (rebuild on the final model) | ⏳ next |
+| Final report, slides, poster | ⏳ next |
 
 Detailed plan and owners: [`docs/plan.md`](docs/plan.md).
 
@@ -58,7 +61,7 @@ Raw data is not stored in git; `scripts/download_data.py` downloads it.
 - **The random split leaked (NB08).** Account counters (followers, total likes) grow almost monotonically, so they act as a "creator clock": with a random split the model found train videos of the same creator from the same days, whose outcome would not be known yet in reality. On a chronological split with embargo the models keep about two thirds of their gain over the trivial baseline.
 - **Per-creator bias is a stable creator offset, not drift (NB11, NB12).** Drift features and a rolling target (median of the last 10 known videos) did not remove it: the rolling baseline is too noisy and made the model worse. We keep `target_rel`; reducing this bias is a direct test for per-creator models.
 
-## Results (chronological split with embargo, relative target)
+## Global models on chronological CV (before the final feature set)
 
 | Model | RMSE ↓ | MAE ↓ | R² ↑ | Spearman ↑ | Median per-creator Spearman ↑ |
 |---|---|---|---|---|---|
@@ -79,6 +82,31 @@ Raw data is not stored in git; `scripts/download_data.py` downloads it.
   <img src="results/figures/nb09_ablation_loo.png" width="48%">
 </p>
 
+## Final results on test (NB16–NB17)
+
+All choices were made on the chronological CV; the test split was used **once**, in NB17 (40,715 test videos).
+
+| Model | RMSE ↓ | R² ↑ | AUC "beats the creator's median" ↑ | Top-25% hit rate ↑ |
+|---|---|---|---|---|
+| A1 · Predict 0 ("a usual video") | 1.069 | −0.045 | 0.500 | 0.556 |
+| A3 · Median of last 10 known videos | 1.060 | −0.029 | 0.612 | 0.537 |
+| Global RF (final feature set) | 1.006 | 0.074 | 0.592 | 0.642 |
+| Global RF + per-creator offset | 1.001 | 0.083 | 0.590 | 0.642 |
+| **Global RF + offset + per-creator slopes (all candidate groups)** | **0.998** | **0.089** | **0.599** | **0.642** |
+
+Base rate for the top-25% hit rate (share of test videos that beat their creator's median): 0.562.
+
+- **Personalization helps consistently, but by a small amount.** The per-creator offset beats the global RF in 4/4 CV folds; per-creator slopes of `trends`, `form` and `emotions` beat both the offset and a copy with shuffled features. These groups did not help the *global* model because their effect has different signs for different creators. The ranking from CV holds on test.
+- **A measured ceiling, not "TikTok is random".** About 75% of the variance of log-views is *which creator*; within a creator the model explains about 9–10%. The rest needs data we do not have (the video itself, retention, the first hours of distribution).
+- **SHAP (exact TreeSHAP on 800 test videos of 412 creators):** account momentum (likes, follower change) dominates. Among things a creator controls: longer on-screen text and descriptions, more hashtags than usual, shorter videos and not over-posting go with more views. The 5 focus creators show the same top features in a different order and with different signs (material for the qualitative analysis).
+- **Advice only where it holds up.** A personal slope becomes advice only if it beats 19 within-creator shuffles; on test, creators with such advice gain from it more often than creators without, in all five groups. 965 of 1,437 creators get no advice at all.
+- **LLM layer (NB18).** The LLM (Gemini Flash-Lite by default; Groq, Claude or templates via one line in the config) only rephrases checked facts; every sentence is checked for numbers, features and direction, with a template fallback. 76 tips for 24 creators, none rejected by the check; ~15% have Ukrainian style issues the checks do not catch.
+
+<p align="center">
+  <img src="results/figures/nb17_shap_importance.png" width="48%">
+  <img src="results/figures/nb17_focus_profiles.png" width="48%">
+</p>
+
 Full experiment log: [`results/experiments.md`](results/experiments.md) · metrics: [`results/leaderboard.csv`](results/leaderboard.csv)
 
 ## Notebooks
@@ -97,9 +125,14 @@ Full experiment log: [`results/experiments.md`](results/experiments.md) · metri
 | 10 | [FE baseline](notebooks/10-fe-baseline.ipynb) | Step-0 baseline for new features (RF without emotions, per-fold CV) | |
 | 11 | [Drift features](notebooks/11-drift-features.ipynb) | Creator form / drift features; negative result | |
 | 12 | [Rolling target](notebooks/12-rolling-target.ipynb) | Rolling target vs `target_rel`; negative result, `target_rel` kept | |
+| 13 | [New features](notebooks/13-new-features.ipynb) | Follower growth, sound/hashtag trends, hooks (zero-shot labels) | |
 | 14 | [Form / drift in the harness](notebooks/14-form-drift-harness.ipynb) | Form and drift groups on `target_rel`; both rejected | |
+| 15 | [Ablation](notebooks/15-ablation.ipynb) | Final global feature set: `timing`, `transcript`, `hashtags` dropped | |
+| 16 | [Per-creator](notebooks/16-per-creator.ipynb) | Global RF + per-creator offset and slopes vs shuffled controls, business metrics, reliability of advice | |
+| 17 | [Final model and SHAP](notebooks/17-final-model-shap.ipynb) | The one evaluation on test, SHAP, 5 focus creators, advice from checked facts | |
+| 18 | [LLM advice](notebooks/18-llm-advice-examples.ipynb) | LLM rephrasing with automatic checks; pre-generated advice for the demo | |
 
-Notebooks 04–07 use the old random split and are kept as a record of the midterm. All notebooks are committed with outputs, so results are visible without running them.
+Full index with outputs of every notebook: [`notebooks/README.md`](notebooks/README.md). Notebooks 04–07 use the old random split and are kept as a record of the midterm. All notebooks are committed with outputs, so results are visible without running them.
 
 ## How to run
 
@@ -119,7 +152,7 @@ make test         # run tests
 
 ```
 ├── src/creator_analytics/   # all reusable code: data, targets, features, models, evaluation
-├── notebooks/               # 01–14, the analysis narrative
+├── notebooks/               # 01–18, the analysis narrative
 ├── tests/                   # pytest tests
 ├── scripts/                 # data download, ablation run
 ├── config/default.yaml      # paths, split, CV and feature settings

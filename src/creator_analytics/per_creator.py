@@ -7,9 +7,10 @@ creator but with different signs, and then it cancels out in one global model.
 Method (fixed before running):
 
 1. **Global RF** (step-0 features + ``follower_growth``, minus the groups dropped by
-   the step-7 ablation; ``fe_eval.rf_params``) on each chronological CV fold. Train rows get **out-of-bag** predictions
-   (``oob_score=True``): an in-sample RF prediction almost reproduces the train target,
-   so its residuals would be ~0 and stage 2 would have nothing to learn from.
+   the step-7 ablation; ``fe_eval.rf_params``) on each chronological CV fold. Train rows
+   get **out-of-bag** predictions (``oob_score=True``): an in-sample RF prediction almost
+   reproduces the train target, so its residuals would be ~0 and stage 2 would have
+   nothing to learn from.
 2. **Residuals** ``r = y − global prediction`` (OOB on train, ordinary predict on val).
 3. **Per creator**, on the creator's train rows of the fold:
 
@@ -91,9 +92,7 @@ def split_fold_columns(
     return [c for c in fold.X_train.columns if c not in taken], cand
 
 
-def build_exclude_groups(
-    config: dict, groups: Iterable[str] = CANDIDATE_GROUPS
-) -> list[str]:
+def build_exclude_groups(config: dict, groups: Iterable[str] = CANDIDATE_GROUPS) -> list[str]:
     """Groups left out of the fold build.
 
     Main ``features.exclude_groups`` minus the groups this step needs, plus the groups
@@ -266,9 +265,7 @@ def creator_corrections(
                     coef_rows.append((author, a, int(j), float(b)))
     if not return_coefs:
         return out
-    coefs = pd.DataFrame(
-        coef_rows, columns=["author_id", "alpha", "feature_idx", "coef"]
-    )
+    coefs = pd.DataFrame(coef_rows, columns=["author_id", "alpha", "feature_idx", "coef"])
     return out, coefs, pd.Series(offsets, name="offset")
 
 
@@ -276,9 +273,7 @@ def _rmse(e: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(e))))
 
 
-def per_creator_rmse(
-    err: np.ndarray, authors: np.ndarray, min_rows: int = 3
-) -> pd.Series:
+def per_creator_rmse(err: np.ndarray, authors: np.ndarray, min_rows: int = 3) -> pd.Series:
     s = pd.Series(np.square(err)).groupby(authors)
     m = s.mean()
     return np.sqrt(m[s.size() >= min_rows])
@@ -316,9 +311,7 @@ def business_metrics(
     d["cy"] = d["ry"] - g["ry"].transform("mean")
     d["cp"] = d["rp"] - g["rp"].transform("mean")
     num = (d["cy"] * d["cp"]).groupby(d["a"]).sum()
-    den = np.sqrt(
-        (d["cy"] ** 2).groupby(d["a"]).sum() * (d["cp"] ** 2).groupby(d["a"]).sum()
-    )
+    den = np.sqrt((d["cy"] ** 2).groupby(d["a"]).sum() * (d["cp"] ** 2).groupby(d["a"]).sum())
     rho = (num / den.replace(0, np.nan)).dropna()
     k = np.maximum(1, np.round(df.groupby("a")["y"].transform("size") / 4))
     top = df.groupby("a")["p"].rank(ascending=False, method="first") <= k
@@ -428,9 +421,7 @@ def score_fold(
 
 
 def choose_alpha(folds_table: pd.DataFrame, variant: str, on_fold: int = 1) -> float:
-    t = folds_table[
-        (folds_table["variant"] == variant) & (folds_table["fold"] == on_fold)
-    ]
+    t = folds_table[(folds_table["variant"] == variant) & (folds_table["fold"] == on_fold)]
     return float(t.loc[t["rmse"].idxmin(), "alpha"])
 
 
@@ -445,19 +436,13 @@ def verdicts(folds_table: pd.DataFrame, alpha_fold: int = 1) -> pd.DataFrame:
     m0 = ft[ft["variant"] == "M0"].set_index("fold")["rmse"]
     glob = ft[ft["variant"] == "global"].set_index("fold")["rmse"]
     out = []
-    names = [
-        v
-        for v in ft["variant"].unique()
-        if v.startswith("+") and not v.endswith("_shuffled")
-    ]
+    names = [v for v in ft["variant"].unique() if v.startswith("+") and not v.endswith("_shuffled")]
     folds = sorted(ft["fold"].unique())
     later = [f for f in folds if f != alpha_fold]
     for v in names:
         a = choose_alpha(ft, v, alpha_fold)
         real = ft[(ft["variant"] == v) & (ft["alpha"] == a)].set_index("fold")
-        null = ft[(ft["variant"] == f"{v}_shuffled") & (ft["alpha"] == a)].set_index(
-            "fold"
-        )
+        null = ft[(ft["variant"] == f"{v}_shuffled") & (ft["alpha"] == a)].set_index("fold")
         d0 = (real["rmse"] - m0).loc[folds]
         dn = (real["rmse"] - null["rmse"]).loc[folds]
         ex = (real["share_better_vs_M0"] - null["share_better_vs_M0"]).loc[folds]
@@ -477,15 +462,10 @@ def verdicts(folds_table: pd.DataFrame, alpha_fold: int = 1) -> pd.DataFrame:
                 "alpha_at_grid_edge": a in (ft["alpha"].min(), ft["alpha"].max()),
                 "d_vs_M0": d0.round(6).tolist(),
                 "d_vs_null": dn.round(6).tolist(),
-                "share_better_vs_M0": real["share_better_vs_M0"]
-                .loc[folds]
-                .round(3)
-                .tolist(),
+                "share_better_vs_M0": real["share_better_vs_M0"].loc[folds].round(3).tolist(),
                 "excess_share": ex.round(3).tolist(),
                 "verdict_all_folds": verdict(folds),
-                f"verdict_folds_without_{alpha_fold}": verdict(later)
-                if later
-                else None,
+                f"verdict_folds_without_{alpha_fold}": verdict(later) if later else None,
             }
         )
     summary = pd.DataFrame(out)
@@ -525,9 +505,7 @@ def run(
     if todo:
         if fold_data_fn is None:
             from creator_analytics.pipeline import cv_fold_data as fold_data_fn
-        logger.info(
-            "Stage 1: building folds (cached: %d / %d)", n_folds - len(todo), n_folds
-        )
+        logger.info("Stage 1: building folds (cached: %d / %d)", n_folds - len(todo), n_folds)
         folds = fold_data_fn(config, train, build_exclude_groups(config, groups))
         for k in todo:
             frame, meta = stage1_fold(folds[k], k, train, ev["rf_params"], seed, groups)
@@ -544,9 +522,7 @@ def run(
     for k in range(n_folds):
         pq, js = cache(k)
         meta = json.loads(js.read_text(encoding="utf-8"))
-        t = score_fold(
-            pd.read_parquet(pq), meta["groups"], alphas, k_offset, n_shuffles, seed
-        )
+        t = score_fold(pd.read_parquet(pq), meta["groups"], alphas, k_offset, n_shuffles, seed)
         t.insert(0, "fold", k + 1)
         tables.append(t)
         metas.append(meta)
@@ -669,9 +645,7 @@ def reliability(
     ).reset_index()
     out["feature"] = [cols[j] for j in out["feature_idx"]]
     n_train = tr.groupby("author_id").size().rename("n_train")
-    out = out.drop(columns="feature_idx").merge(
-        n_train, left_on="author_id", right_index=True
-    )
+    out = out.drop(columns="feature_idx").merge(n_train, left_on="author_id", right_index=True)
     fake_rel = (fake > null_max).groupby(level=0).any()
 
     # out of sample: does the group beat the offset on the val rows of the creator?
@@ -680,27 +654,17 @@ def reliability(
     pc_g = per_creator_rmse(y_va - b_va - corr_real, a_va, min_val_rows)
     pc_0 = per_creator_rmse(y_va - b_va - m0, a_va, min_val_rows)
     better = pc_g < pc_0.loc[pc_g.index]
-    has = (
-        out.groupby("author_id")["reliable"]
-        .any()
-        .reindex(better.index, fill_value=False)
-    )
+    has = out.groupby("author_id")["reliable"].any().reindex(better.index, fill_value=False)
     summary = {
         "group": group,
         "alpha": float(alpha),
         "n_creators": int(out["author_id"].nunique()),
         "share_pairs_reliable": float(out["reliable"].mean()),
         "share_pairs_reliable_null": float((fake > null_max).mean()),
-        "share_creators_with_advice": float(
-            out.groupby("author_id")["reliable"].any().mean()
-        ),
+        "share_creators_with_advice": float(out.groupby("author_id")["reliable"].any().mean()),
         "share_creators_with_advice_null": float(fake_rel.mean()),
-        "val_share_better_with_advice": float(better[has].mean())
-        if has.any()
-        else None,
-        "val_share_better_without_advice": float(better[~has].mean())
-        if (~has).any()
-        else None,
+        "val_share_better_with_advice": float(better[has].mean()) if has.any() else None,
+        "val_share_better_without_advice": float(better[~has].mean()) if (~has).any() else None,
         "n_val_creators_with_advice": int(has.sum()),
     }
     return out, summary
