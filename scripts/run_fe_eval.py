@@ -33,6 +33,22 @@ Step 6 — new groups (follower_growth, trends, hooks; notebook 13):
     group of fe_eval.step6_groups (built into data/processed), all in one run; logs
     every run and writes fe_eval.step6_summary_path. --groups limits the groups.
 
+Step 7 — ablation (notebook 15):
+
+    python scripts/run_fe_eval.py step7
+
+    Baseline = step-0 features + fe_eval.step7_add_groups (follower_growth), per-fold
+    preprocessing, folds built once. Then the baseline minus each group, one at a time.
+    A group is dropped if without it the mean ΔRMSE ≤ 0 and RMSE is worse in at most
+    fe_eval.step7_max_worse_folds fold(s) (docs/plan.md). If several groups are dropped,
+    the baseline minus all of them is scored too. Writes fe_eval.step7_summary_path;
+    --groups limits the groups tried. Smoke test (minutes, not for decisions):
+
+    python scripts/run_fe_eval.py --override fe_eval.step7_smoke_creators=150 \
+        --override fe_eval.rf_params.n_estimators=10 \
+        --override fe_eval.log_path=results/smoke/fe_experiments.csv \
+        --override fe_eval.step7_summary_path=results/smoke/fe_step7.json step7
+
 Needs data/processed built on this branch (python -m creator_analytics build).
 Run from the project root.
 """
@@ -44,6 +60,8 @@ import os
 import sys
 import time
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
@@ -237,6 +255,47 @@ def cmd_step6(cfg: dict, args) -> None:
     print(f"Saved {path} and appended to {ev['log_path']}")
 
 
+def cmd_step7(cfg: dict, args) -> None:
+    import json
+
+    from creator_analytics.utils import setup_logging
+
+    setup_logging()
+    ev = cfg["fe_eval"]
+    train, _, _ = load(cfg)
+    n_smoke = ev.get("step7_smoke_creators")
+    if n_smoke:  # smoke test: a random subset of creators, not for decisions
+        rng = np.random.default_rng(cfg["seed"])
+        creators = train["author_id"].unique()
+        keep = rng.choice(creators, size=min(int(n_smoke), len(creators)), replace=False)
+        train = train[train["author_id"].isin(keep)].reset_index(drop=True)
+        print(f"SMOKE TEST: {len(keep)} creators, {len(train):,} train rows")
+    t0 = time.time()
+    summary = fe_eval.run_group_ablation(
+        cfg,
+        train,
+        add_groups=ev.get("step7_add_groups", []),
+        groups=args.groups,
+        step=7,
+        max_worse_folds=ev.get("step7_max_worse_folds", 1),
+    )
+    b = summary["baseline"]
+    print(
+        f"\n{b['name']} (step 0 + {b['added_groups']}): CV RMSE {b['cv_rmse_mean']:.4f} "
+        f"folds {b['cv_rmse_per_fold']}"
+    )
+    print(f"Rule: {summary['rule']}  (Δ = without the group − baseline)")
+    for name, c in summary["candidates"].items():
+        print_cmp(c, f"{name} − baseline")
+        print(f"      → {c['ablation']}")
+    print(f"Dropped: {summary['dropped_groups']}")
+    print(f"Kept:    {summary['kept_groups']}  ({time.time() - t0:.0f}s)")
+    path = Path(ev.get("step7_summary_path", "results/fe_step7.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Saved {path} and appended to {ev['log_path']}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--config", default="config/default.yaml")
@@ -257,13 +316,17 @@ def main() -> None:
     c.add_argument("--comment", default="")
     s6 = sub.add_parser("step6", help="step 6: baseline + each new group, per-fold preprocessing")
     s6.add_argument("--groups", nargs="*", default=None)
+    s7 = sub.add_parser("step7", help="step 7: leave-one-group-out ablation, per-fold")
+    s7.add_argument("--groups", nargs="*", default=None)
     p.add_argument("--override", action="append", default=[])
     args = p.parse_args()
 
     cfg = load_config(args.config, args.override)
     if args.baseline_path:
         cfg["fe_eval"]["baseline_path"] = args.baseline_path
-    {"baseline": cmd_baseline, "candidate": cmd_candidate, "step6": cmd_step6}[args.cmd](cfg, args)
+    {"baseline": cmd_baseline, "candidate": cmd_candidate, "step6": cmd_step6, "step7": cmd_step7}[
+        args.cmd
+    ](cfg, args)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1058 @@
+{
+  "baseline": {
+    "name": "S7_base",
+    "added_groups": [
+      "follower_growth"
+    ],
+    "n_features_per_fold": [
+      93,
+      94,
+      93,
+      93
+    ],
+    "cv_rmse_per_fold": [
+      0.987755,
+      0.999867,
+      1.012353,
+      0.988621
+    ],
+    "cv_rmse_mean": 0.9971489630461153,
+    "cv_spearman_mean": 0.2372708382301426,
+    "cv_median_creator_spearman_mean": 0.18530756224596348,
+    "folds": [
+      [
+        58097,
+        13603
+      ],
+      [
+        71574,
+        13759
+      ],
+      [
+        85528,
+        13593
+      ],
+      [
+        99366,
+        14329
+      ]
+    ]
+  },
+  "rule": "drop if mean ΔRMSE ≤ 0 and worse in ≤ 1 fold(s)",
+  "candidates": {
+    "-format": {
+      "removed_groups": [
+        "format"
+      ],
+      "removed_features_per_fold": [
+        [
+          "created_by_ai",
+          "duration_log",
+          "is_english"
+        ],
+        [
+          "created_by_ai",
+          "duration_log",
+          "is_english"
+        ],
+        [
+          "created_by_ai",
+          "duration_log",
+          "is_english"
+        ],
+        [
+          "created_by_ai",
+          "duration_log",
+          "is_english"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.994942,
+        1.004385,
+        1.019424,
+        0.993125
+      ],
+      "cv_rmse_mean": 1.0029690739707786,
+      "cv_spearman_mean": 0.22270941283271758,
+      "cv_median_creator_spearman_mean": 0.15204322208689897,
+      "delta_per_fold": [
+        0.007187,
+        0.004518,
+        0.007072,
+        0.004505
+      ],
+      "delta_mean": 0.005820110924663169,
+      "n_folds_better": 0,
+      "n_folds": 4,
+      "verdict": "worse",
+      "ablation": "keep"
+    },
+    "-timing": {
+      "removed_groups": [
+        "timing"
+      ],
+      "removed_features_per_fold": [
+        [
+          "dow_cos",
+          "dow_sin",
+          "hour_cos",
+          "hour_sin",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ],
+        [
+          "dow_cos",
+          "dow_sin",
+          "hour_cos",
+          "hour_sin",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ],
+        [
+          "dow_cos",
+          "dow_sin",
+          "hour_cos",
+          "hour_sin",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ],
+        [
+          "dow_cos",
+          "dow_sin",
+          "hour_cos",
+          "hour_sin",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.987127,
+        0.998909,
+        1.010162,
+        0.988512
+      ],
+      "cv_rmse_mean": 0.9961776536475567,
+      "cv_spearman_mean": 0.24217234647260424,
+      "cv_median_creator_spearman_mean": 0.1753429553303123,
+      "delta_per_fold": [
+        -0.000628,
+        -0.000958,
+        -0.00219,
+        -0.000108
+      ],
+      "delta_mean": -0.0009713093985586063,
+      "n_folds_better": 4,
+      "n_folds": 4,
+      "verdict": "better",
+      "ablation": "drop"
+    },
+    "-posting_history": {
+      "removed_groups": [
+        "posting_history"
+      ],
+      "removed_features_per_fold": [
+        [
+          "is_first_in_window",
+          "log_hours_since_prev",
+          "videos_prev_1d",
+          "videos_prev_7d"
+        ],
+        [
+          "is_first_in_window",
+          "log_hours_since_prev",
+          "videos_prev_1d",
+          "videos_prev_7d"
+        ],
+        [
+          "is_first_in_window",
+          "log_hours_since_prev",
+          "videos_prev_1d",
+          "videos_prev_7d"
+        ],
+        [
+          "is_first_in_window",
+          "log_hours_since_prev",
+          "videos_prev_1d",
+          "videos_prev_7d"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.985065,
+        0.998513,
+        1.013033,
+        0.989084
+      ],
+      "cv_rmse_mean": 0.9964237651278778,
+      "cv_spearman_mean": 0.23724744213454055,
+      "cv_median_creator_spearman_mean": 0.18125310070048092,
+      "delta_per_fold": [
+        -0.00269,
+        -0.001354,
+        0.000681,
+        0.000463
+      ],
+      "delta_mean": -0.0007251979182375801,
+      "n_folds_better": 2,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-creator_context": {
+      "removed_groups": [
+        "creator_context"
+      ],
+      "removed_features_per_fold": [
+        [
+          "creator_videos_log",
+          "follower_growth_7d",
+          "followers_log",
+          "following_log",
+          "likes_per_follower_log",
+          "total_likes_log"
+        ],
+        [
+          "creator_videos_log",
+          "follower_growth_7d",
+          "followers_log",
+          "following_log",
+          "likes_per_follower_log",
+          "total_likes_log"
+        ],
+        [
+          "creator_videos_log",
+          "follower_growth_7d",
+          "followers_log",
+          "following_log",
+          "likes_per_follower_log",
+          "total_likes_log"
+        ],
+        [
+          "creator_videos_log",
+          "follower_growth_7d",
+          "followers_log",
+          "following_log",
+          "likes_per_follower_log",
+          "total_likes_log"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.993243,
+        1.008345,
+        1.022723,
+        0.995663
+      ],
+      "cv_rmse_mean": 1.0049935262402812,
+      "cv_spearman_mean": 0.20777151707501937,
+      "cv_median_creator_spearman_mean": 0.1566865894869653,
+      "delta_per_fold": [
+        0.005487,
+        0.008478,
+        0.01037,
+        0.007042
+      ],
+      "delta_mean": 0.007844563194165877,
+      "n_folds_better": 0,
+      "n_folds": 4,
+      "verdict": "worse",
+      "ablation": "keep"
+    },
+    "-description": {
+      "removed_groups": [
+        "description"
+      ],
+      "removed_features_per_fold": [
+        [
+          "desc_has_question",
+          "desc_len_log",
+          "desc_n_emojis",
+          "desc_n_mentions",
+          "has_desc",
+          "has_sticker_text",
+          "n_hashtags",
+          "sticker_len_log"
+        ],
+        [
+          "desc_has_question",
+          "desc_len_log",
+          "desc_n_emojis",
+          "desc_n_mentions",
+          "desc_n_words",
+          "has_desc",
+          "has_sticker_text",
+          "n_hashtags",
+          "sticker_len_log"
+        ],
+        [
+          "desc_has_question",
+          "desc_len_log",
+          "desc_n_emojis",
+          "desc_n_mentions",
+          "desc_n_words",
+          "has_desc",
+          "has_sticker_text",
+          "n_hashtags",
+          "sticker_len_log"
+        ],
+        [
+          "desc_has_question",
+          "desc_len_log",
+          "desc_n_emojis",
+          "desc_n_mentions",
+          "desc_n_words",
+          "has_desc",
+          "has_sticker_text",
+          "n_hashtags",
+          "sticker_len_log"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988963,
+        0.999771,
+        1.014524,
+        0.989538
+      ],
+      "cv_rmse_mean": 0.9981990543260968,
+      "cv_spearman_mean": 0.23076622284751858,
+      "cv_median_creator_spearman_mean": 0.17274555551276857,
+      "delta_per_fold": [
+        0.001208,
+        -9.6e-05,
+        0.002171,
+        0.000918
+      ],
+      "delta_mean": 0.00105009127998143,
+      "n_folds_better": 1,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-transcript": {
+      "removed_groups": [
+        "transcript"
+      ],
+      "removed_features_per_fold": [
+        [
+          "has_transcript"
+        ],
+        [
+          "has_transcript"
+        ],
+        [
+          "has_transcript"
+        ],
+        [
+          "has_transcript"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.986014,
+        0.998775,
+        1.01251,
+        0.987937
+      ],
+      "cv_rmse_mean": 0.9963089584782074,
+      "cv_spearman_mean": 0.23812188614180899,
+      "cv_median_creator_spearman_mean": 0.18847402597402596,
+      "delta_per_fold": [
+        -0.001742,
+        -0.001091,
+        0.000157,
+        -0.000684
+      ],
+      "delta_mean": -0.0008400045679080037,
+      "n_folds_better": 3,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "drop"
+    },
+    "-music": {
+      "removed_groups": [
+        "music"
+      ],
+      "removed_features_per_fold": [
+        [
+          "creator_reused_sound",
+          "original_sound",
+          "sound_prev_7d_log",
+          "sound_prev_uses_log"
+        ],
+        [
+          "creator_reused_sound",
+          "original_sound",
+          "sound_prev_7d_log",
+          "sound_prev_uses_log"
+        ],
+        [
+          "creator_reused_sound",
+          "original_sound",
+          "sound_prev_7d_log",
+          "sound_prev_uses_log"
+        ],
+        [
+          "creator_reused_sound",
+          "original_sound",
+          "sound_prev_7d_log",
+          "sound_prev_uses_log"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988274,
+        0.998462,
+        1.014323,
+        0.988108
+      ],
+      "cv_rmse_mean": 0.9972920337493622,
+      "cv_spearman_mean": 0.23382114846745833,
+      "cv_median_creator_spearman_mean": 0.18359586701001573,
+      "delta_per_fold": [
+        0.000519,
+        -0.001405,
+        0.00197,
+        -0.000513
+      ],
+      "delta_mean": 0.00014307070324681703,
+      "n_folds_better": 2,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-hashtags": {
+      "removed_groups": [
+        "hashtags"
+      ],
+      "removed_features_per_fold": [
+        [
+          "ht_4thofjuly",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_summervibes",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral"
+        ],
+        [
+          "ht_4thofjuly",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_grwm",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral"
+        ],
+        [
+          "ht_4thofjuly",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_grwm",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral"
+        ],
+        [
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fyppppppppppppppppppppppp",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_grwm",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988557,
+        0.998583,
+        1.011826,
+        0.98745
+      ],
+      "cv_rmse_mean": 0.9966039864161809,
+      "cv_spearman_mean": 0.23771569333254505,
+      "cv_median_creator_spearman_mean": 0.18426435678103226,
+      "delta_per_fold": [
+        0.000802,
+        -0.001284,
+        -0.000527,
+        -0.001171
+      ],
+      "delta_mean": -0.0005449766299345793,
+      "n_folds_better": 3,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "drop"
+    },
+    "-follower_growth": {
+      "removed_groups": [
+        "follower_growth"
+      ],
+      "removed_features_per_fold": [
+        [
+          "follower_change_14d",
+          "follower_change_1d",
+          "follower_change_3d",
+          "likes_gain_7d_per_video"
+        ],
+        [
+          "follower_change_14d",
+          "follower_change_1d",
+          "follower_change_3d",
+          "likes_gain_7d_per_video"
+        ],
+        [
+          "follower_change_14d",
+          "follower_change_1d",
+          "follower_change_3d",
+          "likes_gain_7d_per_video"
+        ],
+        [
+          "follower_change_14d",
+          "follower_change_1d",
+          "follower_change_3d",
+          "likes_gain_7d_per_video"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988763,
+        0.997334,
+        1.01117,
+        0.990013
+      ],
+      "cv_rmse_mean": 0.9968196598358651,
+      "cv_spearman_mean": 0.2448001797395618,
+      "cv_median_creator_spearman_mean": 0.19270050125313282,
+      "delta_per_fold": [
+        0.001007,
+        -0.002533,
+        -0.001183,
+        0.001392
+      ],
+      "delta_mean": -0.0003293032102503757,
+      "n_folds_better": 2,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-vs_creator": {
+      "removed_groups": [
+        "vs_creator"
+      ],
+      "removed_features_per_fold": [
+        [
+          "desc_len_log_vs_creator",
+          "duration_log_vs_creator",
+          "log_hours_since_prev_vs_creator",
+          "n_hashtags_vs_creator",
+          "sound_prev_uses_log_vs_creator",
+          "sticker_len_log_vs_creator"
+        ],
+        [
+          "desc_len_log_vs_creator",
+          "duration_log_vs_creator",
+          "log_hours_since_prev_vs_creator",
+          "n_hashtags_vs_creator",
+          "sound_prev_uses_log_vs_creator",
+          "sticker_len_log_vs_creator"
+        ],
+        [
+          "desc_len_log_vs_creator",
+          "duration_log_vs_creator",
+          "log_hours_since_prev_vs_creator",
+          "n_hashtags_vs_creator",
+          "sound_prev_uses_log_vs_creator",
+          "sticker_len_log_vs_creator"
+        ],
+        [
+          "desc_len_log_vs_creator",
+          "duration_log_vs_creator",
+          "log_hours_since_prev_vs_creator",
+          "n_hashtags_vs_creator",
+          "sound_prev_uses_log_vs_creator",
+          "sticker_len_log_vs_creator"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.989396,
+        0.999543,
+        1.014403,
+        0.989411
+      ],
+      "cv_rmse_mean": 0.9981883329986676,
+      "cv_spearman_mean": 0.23303917027241638,
+      "cv_median_creator_spearman_mean": 0.16477044727006668,
+      "delta_per_fold": [
+        0.001641,
+        -0.000324,
+        0.00205,
+        0.00079
+      ],
+      "delta_mean": 0.001039369952552216,
+      "n_folds_better": 1,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-cat_ratio": {
+      "removed_groups": [
+        "cat_ratio"
+      ],
+      "removed_features_per_fold": [
+        [
+          "ratio_540p",
+          "ratio_other"
+        ],
+        [
+          "ratio_540p",
+          "ratio_other"
+        ],
+        [
+          "ratio_540p",
+          "ratio_other"
+        ],
+        [
+          "ratio_540p",
+          "ratio_other"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.989294,
+        1.00023,
+        1.011417,
+        0.987861
+      ],
+      "cv_rmse_mean": 0.9972006320864625,
+      "cv_spearman_mean": 0.23878321263057672,
+      "cv_median_creator_spearman_mean": 0.17913536796890062,
+      "delta_per_fold": [
+        0.001539,
+        0.000363,
+        -0.000936,
+        -0.00076
+      ],
+      "delta_mean": 5.166904034717423e-05,
+      "n_folds_better": 2,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-cat_topic": {
+      "removed_groups": [
+        "cat_topic"
+      ],
+      "removed_features_per_fold": [
+        [
+          "topic_Beauty_Fashion",
+          "topic_Cooking_Food",
+          "topic_Dance_Music",
+          "topic_Life_hacks_Personal_growth",
+          "topic_Lifestyle",
+          "topic_Movies_TV_Books",
+          "topic_Others",
+          "topic_Shopping_Products",
+          "topic_Sports_Fitness"
+        ],
+        [
+          "topic_Beauty_Fashion",
+          "topic_Cooking_Food",
+          "topic_Dance_Music",
+          "topic_Life_hacks_Personal_growth",
+          "topic_Lifestyle",
+          "topic_Movies_TV_Books",
+          "topic_Others",
+          "topic_Shopping_Products",
+          "topic_Sports_Fitness"
+        ],
+        [
+          "topic_Beauty_Fashion",
+          "topic_Cooking_Food",
+          "topic_Dance_Music",
+          "topic_Life_hacks_Personal_growth",
+          "topic_Lifestyle",
+          "topic_Movies_TV_Books",
+          "topic_Others",
+          "topic_Shopping_Products",
+          "topic_Sports_Fitness"
+        ],
+        [
+          "topic_Beauty_Fashion",
+          "topic_Cooking_Food",
+          "topic_Dance_Music",
+          "topic_Life_hacks_Personal_growth",
+          "topic_Lifestyle",
+          "topic_Movies_TV_Books",
+          "topic_Others",
+          "topic_Shopping_Products",
+          "topic_Sports_Fitness"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988017,
+        0.999863,
+        1.013473,
+        0.988156
+      ],
+      "cv_rmse_mean": 0.9973771462538663,
+      "cv_spearman_mean": 0.2362727342442498,
+      "cv_median_creator_spearman_mean": 0.17011736386732865,
+      "delta_per_fold": [
+        0.000261,
+        -4e-06,
+        0.00112,
+        -0.000465
+      ],
+      "delta_mean": 0.00022818320775094825,
+      "n_folds_better": 2,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-cat_music_source": {
+      "removed_groups": [
+        "cat_music_source"
+      ],
+      "removed_features_per_fold": [
+        [
+          "music_source_duet",
+          "music_source_edit_page_recent",
+          "music_source_edit_page_recommend",
+          "music_source_edit_page_recommend_favourite",
+          "music_source_edit_page_search",
+          "music_source_lv_sync",
+          "music_source_original",
+          "music_source_other",
+          "music_source_shoot_page_recommend",
+          "music_source_shoot_page_recommend_favourite",
+          "music_source_single_song",
+          "music_source_stitch",
+          "music_source_unknown",
+          "music_source_video_capsule_recommend"
+        ],
+        [
+          "music_source_duet",
+          "music_source_edit_page_recent",
+          "music_source_edit_page_recommend",
+          "music_source_edit_page_recommend_favourite",
+          "music_source_edit_page_search",
+          "music_source_lv_sync",
+          "music_source_original",
+          "music_source_other",
+          "music_source_shoot_page_recommend",
+          "music_source_shoot_page_recommend_favourite",
+          "music_source_single_song",
+          "music_source_stitch",
+          "music_source_unknown",
+          "music_source_video_capsule_recommend"
+        ],
+        [
+          "music_source_duet",
+          "music_source_edit_page_recent",
+          "music_source_edit_page_recommend",
+          "music_source_edit_page_recommend_favourite",
+          "music_source_edit_page_search",
+          "music_source_lv_sync",
+          "music_source_original",
+          "music_source_other",
+          "music_source_shoot_page_recommend",
+          "music_source_shoot_page_recommend_favourite",
+          "music_source_single_song",
+          "music_source_unknown",
+          "music_source_video_capsule_recommend"
+        ],
+        [
+          "music_source_duet",
+          "music_source_edit_page_recent",
+          "music_source_edit_page_recommend",
+          "music_source_edit_page_recommend_favourite",
+          "music_source_edit_page_search",
+          "music_source_lv_sync",
+          "music_source_original",
+          "music_source_other",
+          "music_source_shoot_page_recommend",
+          "music_source_shoot_page_recommend_favourite",
+          "music_source_single_song",
+          "music_source_unknown",
+          "music_source_video_capsule_recommend"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988453,
+        0.999229,
+        1.011594,
+        0.990948
+      ],
+      "cv_rmse_mean": 0.9975558466777195,
+      "cv_spearman_mean": 0.23473534316318853,
+      "cv_median_creator_spearman_mean": 0.18806856424379068,
+      "delta_per_fold": [
+        0.000698,
+        -0.000638,
+        -0.000759,
+        0.002327
+      ],
+      "delta_mean": 0.0004068836316041824,
+      "n_folds_better": 2,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "keep"
+    },
+    "-timing-transcript-hashtags": {
+      "removed_groups": [
+        "timing",
+        "transcript",
+        "hashtags"
+      ],
+      "removed_features_per_fold": [
+        [
+          "dow_cos",
+          "dow_sin",
+          "has_transcript",
+          "hour_cos",
+          "hour_sin",
+          "ht_4thofjuly",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_summervibes",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ],
+        [
+          "dow_cos",
+          "dow_sin",
+          "has_transcript",
+          "hour_cos",
+          "hour_sin",
+          "ht_4thofjuly",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_grwm",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ],
+        [
+          "dow_cos",
+          "dow_sin",
+          "has_transcript",
+          "hour_cos",
+          "hour_sin",
+          "ht_4thofjuly",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_grwm",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ],
+        [
+          "dow_cos",
+          "dow_sin",
+          "has_transcript",
+          "hour_cos",
+          "hour_sin",
+          "ht_capcut",
+          "ht_duet",
+          "ht_foryou",
+          "ht_foryoupage",
+          "ht_funny",
+          "ht_fyp",
+          "ht_fypage",
+          "ht_fyppppppppppppppppppppppp",
+          "ht_fypシ_viral",
+          "ht_greenscreen",
+          "ht_grwm",
+          "ht_love",
+          "ht_makeup",
+          "ht_meme",
+          "ht_memecut",
+          "ht_momsoftiktok",
+          "ht_onthisday",
+          "ht_ootd",
+          "ht_skincare",
+          "ht_stitch",
+          "ht_summer",
+          "ht_tiktok",
+          "ht_tiktokshop",
+          "ht_trending",
+          "ht_viral",
+          "is_weekend",
+          "publish_dow",
+          "publish_hour"
+        ]
+      ],
+      "cv_rmse_per_fold": [
+        0.988893,
+        0.997442,
+        1.011653,
+        0.988068
+      ],
+      "cv_rmse_mean": 0.9965138957961706,
+      "cv_spearman_mean": 0.23899548811166416,
+      "cv_median_creator_spearman_mean": 0.18006434355118564,
+      "delta_per_fold": [
+        0.001138,
+        -0.002425,
+        -0.0007,
+        -0.000553
+      ],
+      "delta_mean": -0.0006350672499447763,
+      "n_folds_better": 3,
+      "n_folds": 4,
+      "verdict": "mixed",
+      "ablation": "drop"
+    }
+  },
+  "dropped_groups": [
+    "timing",
+    "transcript",
+    "hashtags"
+  ],
+  "kept_groups": [
+    "format",
+    "posting_history",
+    "creator_context",
+    "description",
+    "music",
+    "follower_growth",
+    "vs_creator",
+    "cat_ratio",
+    "cat_topic",
+    "cat_music_source"
+  ]
+}

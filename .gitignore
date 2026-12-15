@@ -239,3 +239,6 @@ models/*
 # Env secrets
 .env
 .DS_Store
+
+# NB15 QUICK smoke-test outputs
+results/smoke/
