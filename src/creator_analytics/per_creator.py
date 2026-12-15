@@ -642,8 +642,14 @@ def reliability(
     null_max = nulls.iloc[:, 1:].max(axis=1)
     p = (1 + nulls.iloc[:, 1:].ge(real.abs(), axis=0).sum(axis=1)) / (n_null + 1)
 
+    # reliable_null: the same rule on one more shuffle — what "reliable" looks like by chance
     out = pd.DataFrame(
-        {"coef": real, "p_value": p, "reliable": real.abs() > null_max}
+        {
+            "coef": real,
+            "p_value": p,
+            "reliable": real.abs() > null_max,
+            "reliable_null": (fake > null_max).reindex(real.index, fill_value=False),
+        }
     ).reset_index()
     out["feature"] = [cols[j] for j in out["feature_idx"]]
     n_train = tr.groupby("author_id").size().rename("n_train")
