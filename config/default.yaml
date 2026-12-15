@@ -42,10 +42,46 @@ features:
   # lowers chronological CV RMSE (notebook 09). Their columns are still computed, so
   # emotion_max_vs_creator (vs_creator) and dominant_emotion_* (cat_*) stay available.
   # form / drift (creator's known history, notebook 11) are only in the "drift" set.
+  # follower_growth / trends / hooks (plan step 6, new_groups below) stay out of the main
+  # set until notebook 13 shows that they help in every CV fold; remove a group from
+  # this list to add it to the main set.
   exclude_groups:
     - emotions
     - form
     - drift
+    - follower_growth
+    - trends
+    - hooks
+
+# Plan step 6: new feature groups. `enabled` = build the group into the base table
+# (python -m creator_analytics build); whether it enters the main feature set is decided
+# by features.exclude_groups above. All three are fit-free and past-only; the fitted
+# steps on them (imputation, redundancy filter) are refitted inside every CV fold.
+new_groups:
+  follower_growth:            # growth_features.py, from creator_daily
+    enabled: true
+    windows: [1, 3, 14]       # follower_change_{k}d
+    likes_window: 7           # likes_gain_7d_per_video
+  trends:                     # trend_features.py, over the raw videos table
+    enabled: true
+    window_days: 7            # hashtag_uses_7d_*
+    d1_day: 1                 # day-1 views of earlier videos (engagement_daily)
+    d1_known_lag_days: 2      # an earlier video's day-1 views count from t_j + 2 days
+    recent_n: 50              # median over its last 50 known uses
+    min_n: 3                  # NaN with fewer known uses
+    exclude_own_videos: true  # trend of other creators, not the creator's own form
+  hooks:                      # hooks.py, zero-shot labels cached by scripts/label_hooks.py
+    enabled: false            # needs the label cache (GPU run, notebook 13)
+    labels_path: data/interim/hook_labels.parquet
+    backend: zero_shot        # zero_shot | rules (keyword baseline, English only)
+    model: MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7
+    batch_size: 64
+    n_words: 15
+    categories: [question, bold_claim, story, direct_address]
+    review_n: 250             # stratified sample with an empty human_label column
+    review_export_n: 40       # rows exported for manual checking (30-50)
+    review_sample_path: data/interim/hook_review_sample.csv
+    review_export_path: data/interim/hook_review_export.csv
 
 # Extra feature sets: groups added back on top of the main set (models in pipeline.py).
 feature_sets:
@@ -85,6 +121,11 @@ fe_eval:
     max_depth: null
   baseline_path: results/fe_baseline.json
   log_path: results/fe_experiments.csv
+  # Step 6 (scripts/run_fe_eval.py step6, notebook 13): per-fold preprocessing for the
+  # baseline and every candidate, all scored in the same run.
+  step6_groups: [follower_growth, trends, hooks]
+  step6_baseline_name: S0_RF_no_emotions_perfold
+  step6_summary_path: results/fe_step6.json
 
 tuning:
   n_iter_rf: 10
