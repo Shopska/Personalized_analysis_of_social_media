@@ -237,3 +237,11 @@ def test_business_metrics_perfect_and_random():
     rnd = pcr.business_metrics(y, rng.normal(size=len(a)), a)
     assert 0.4 < rnd["auc_beats_median"] < 0.6
     assert abs(rnd["top25_hit_rate"] - rnd["base_rate"]) < 0.08
+
+
+def test_raw_emotion_scores_are_candidates_not_global_features():
+    X = pd.DataFrame({"f1": [0.0, 1.0], "joy": [0.1, 0.2], "emotion_entropy": [1.0, 2.0]})
+    fold = FoldData(X, X, np.arange(2), np.arange(2), {"base": ["f1"], "emotions": ["joy"]})
+    feats, cand = pcr.split_fold_columns(fold, ["emotions"])
+    assert feats == ["f1"]
+    assert cand["emotions"] == ["joy", "emotion_entropy"]

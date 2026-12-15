@@ -69,12 +69,15 @@ CLIP_Z = 5.0  # standardised val features are clipped to ±5 (no wild extrapolat
 def candidate_columns(fold: FoldData, group: str) -> list[str]:
     """Columns of ``group`` that survived the fold's selection.
 
-    ``emotions`` is matched by prefix, as in ``fe_eval`` (also catches
-    ``emotion_max_vs_creator`` and ``dominant_emotion_*`` dummies).
+    ``emotions`` = the group's own columns (the six raw scores ``anger`` … ``fear``)
+    plus everything matched by prefix, as in ``fe_eval`` (``emotion_*``,
+    ``emotion_max_vs_creator``, ``dominant_emotion_*`` dummies). Before this fix the
+    raw scores were matched by neither and stayed in the global RF.
     """
     cols = list(fold.X_train.columns)
     if group == "emotions":
-        return [c for c in cols if c.startswith(EMOTION_FEATURE_PREFIXES)]
+        own = set(fold.groups.get("emotions", []))
+        return [c for c in cols if c in own or c.startswith(EMOTION_FEATURE_PREFIXES)]
     keep = set(fold.groups.get(group, []))
     return [c for c in cols if c in keep]
 
