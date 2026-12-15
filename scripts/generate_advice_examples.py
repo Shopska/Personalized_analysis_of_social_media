@@ -129,7 +129,8 @@ def main() -> int:
             "(Colab: Secrets panel, or .env locally), or use --provider templates."
         )
         return 2
-    print(f"provider: {client.name if client else 'templates'}")
+    names = [c.name for c in getattr(client, "clients", [client])] if client else ["templates"]
+    print("provider:", " → fallback ".join(names))
 
     done: dict[str, dict] = {}
     if args.resume and out.exists():
@@ -151,7 +152,11 @@ def main() -> int:
 
     meta = {
         "provider": settings.provider,
-        "model": client.name if client else "templates",
+        "model": (
+            " → ".join(c.name for c in getattr(client, "clients", [client]))
+            if client
+            else "templates"
+        ),
         "facts_file": inputs.get("reliability_file"),
         "shap_facts": inputs.get("shap_values") is not None,
         "allowed_groups": sorted(inputs.get("allowed_variants") or []),
@@ -175,7 +180,7 @@ def main() -> int:
                 reasons[x.split(":")[0]] += 1
         print(
             f"[{k:>2}/{len(chosen) + len(no_advice)}] {aid}: {a.source:9s} "
-            f"{a.item_sources.count('llm')}/{len(a.facts)} LLM  {a.note[:90]}"
+            f"{a.item_sources.count('llm')}/{len(a.facts)} LLM  {a.model}  {a.note[:160]}"
         )
         fails_in_row = fails_in_row + 1 if a.note.startswith("LLM skipped") else 0
         _save(out, advices, kept_dicts, meta)

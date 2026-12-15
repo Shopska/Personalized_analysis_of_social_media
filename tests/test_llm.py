@@ -210,3 +210,25 @@ def test_examples_roundtrip(tmp_path):
     assert ex["by_author"]["42"]["items"][0]["fact"]["effect_pct"] == 12
     assert ex["by_author"]["43"]["items"][0]["text"] == rec.NO_ADVICE
     assert rec.load_advice_examples(tmp_path / "missing.json") is None
+
+
+def test_chain_falls_back_and_skips_failed_provider(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.setenv("GROQ_API_KEY", "q")
+    s = llm.LLMSettings.from_config({"llm": {"provider": "gemini", "fallback": ["groq"]}})
+    chain = llm.get_client(s)
+    assert [c.s.provider for c in chain.clients] == ["gemini", "groq"]
+    calls = []
+
+    def fake(self, system, user):
+        calls.append(self.s.provider)
+        if self.s.provider == "gemini":
+            raise llm.LLMError("HTTP 429")
+        return {"advice": []}
+
+    monkeypatch.setattr(llm.LLMClient, "complete_json", fake)
+    assert chain.complete_json("s", "u") == {"advice": []} and chain.name.startswith("groq")
+    chain.complete_json("s", "u")  # gemini on cooldown → straight to groq
+    assert calls == ["gemini", "groq", "groq"]
+    monkeypatch.delenv("GROQ_API_KEY")
+    assert isinstance(llm.get_client(s), llm.LLMClient)  # no fallback key → single client

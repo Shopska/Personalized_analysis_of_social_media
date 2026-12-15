@@ -45,7 +45,7 @@ PROVIDERS = ("gemini", "groq", "anthropic", "templates")
 
 # Model names change often; these are defaults only, override with llm.models.<provider>.
 DEFAULT_MODELS = {
-    "gemini": "gemini-flash-latest",  # alias of the current Flash model (free tier)
+    "gemini": "gemini-flash-lite-latest",  # alias of the current Flash-Lite model (free tier)
     "groq": "llama-3.3-70b-versatile",
     "anthropic": "claude-haiku-4-5",
 }
@@ -68,6 +68,8 @@ class LLMSettings:
     max_tokens: int = 8192
     timeout_s: float = 60.0
     max_retries: int = 3
+    fallback: list[str] = field(default_factory=list)  # providers tried if this one fails
+    models: dict[str, str] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -86,6 +88,12 @@ class LLMSettings:
             max_tokens=int(llm.get("max_tokens", 8192)),
             timeout_s=float(llm.get("timeout_s", 60)),
             max_retries=int(llm.get("max_retries", 3)),
+            fallback=[
+                str(p).lower()
+                for p in (llm.get("fallback") or [])
+                if str(p).lower() in PROVIDERS and str(p).lower() not in (prov, "templates")
+            ],
+            models=dict(models),
         )
 
 
@@ -178,8 +186,12 @@ class LLMClient:
             try:
                 return _parse_json(self._call(system, user))
             except urllib.error.HTTPError as e:
-                body = e.read().decode("utf-8", "replace")[:300]
-                last = LLMError(f"HTTP {e.code} from {self.s.provider}: {body}")
+                body = e.read().decode("utf-8", "replace")
+                try:
+                    body = json.loads(body)["error"]["message"]
+                except Exception:
+                    pass
+                last = LLMError(f"HTTP {e.code} from {self.s.provider}: {str(body)[:200]}")
                 if e.code not in (429, 500, 502, 503, 504):
                     break
             except (urllib.error.URLError, TimeoutError) as e:
@@ -263,11 +275,58 @@ class LLMClient:
         return "".join(getattr(b, "text", "") for b in resp.content)
 
 
-def get_client(settings: LLMSettings) -> LLMClient | None:
-    """Client for the configured provider, or ``None`` (templates / no key)."""
+class ChainClient:
+    """Tries providers in order (``llm.provider``, then ``llm.fallback``).
+
+    A provider that fails (quota 429, timeout, cut-off JSON) is skipped for the next
+    ``cooldown`` calls, so a used-up daily quota does not cost a wait on every creator.
+    ``name`` is the provider that answered the last call.
+    """
+
+    def __init__(self, clients: list[LLMClient], cooldown: int = 5):
+        self.clients = clients
+        self.cooldown = cooldown
+        self._skip = [0] * len(clients)
+        self.name = clients[0].name
+
+    def complete_json(self, system: str, user: str) -> dict:
+        errors = []
+        for i, c in enumerate(self.clients):
+            if self._skip[i] > 0 and i < len(self.clients) - 1:
+                self._skip[i] -= 1
+                continue
+            try:
+                out = c.complete_json(system, user)
+                self.name = c.name
+                return out
+            except LLMError as e:
+                errors.append(f"{c.name}: {e}"[:200])
+                self._skip[i] = self.cooldown
+        raise LLMError(" | ".join(errors) or "all providers skipped")
+
+
+def get_client(settings: LLMSettings) -> LLMClient | ChainClient | None:
+    """Client for the configured provider (+ fallbacks with a key), or ``None`` (templates)."""
     if settings.provider == "templates":
         return None
-    key = api_key(settings.provider)
-    if not key:
+    clients = []
+    for prov in [settings.provider, *settings.fallback]:
+        key = api_key(prov)
+        if not key:
+            continue
+        s = LLMSettings(
+            provider=prov,
+            model=(
+                settings.models.get(prov) or DEFAULT_MODELS.get(prov)
+                if prov != settings.provider
+                else settings.model
+            ),
+            temperature=settings.temperature,
+            max_tokens=settings.max_tokens,
+            timeout_s=settings.timeout_s,
+            max_retries=settings.max_retries if prov == settings.provider else 1,
+        )
+        clients.append(LLMClient(s, key))
+    if not clients:
         return None
-    return LLMClient(settings, key)
+    return clients[0] if len(clients) == 1 else ChainClient(clients)

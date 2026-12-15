@@ -155,14 +155,15 @@ tuning:
 # template if it fails. Switch the provider here (one line) or with LLM_PROVIDER=... .
 llm:
   provider: gemini          # gemini | groq | anthropic | templates (no LLM, offline)
+  fallback: [groq]          # tried when the provider fails (429 quota, timeout); needs its key
   models:                   # model names change often — update here if one is retired
-    gemini: gemini-flash-latest      # key: GEMINI_API_KEY, aistudio.google.com/apikey (free)
+    gemini: gemini-flash-lite-latest # lite: higher free quota, less "thinking"; key: GEMINI_API_KEY, aistudio.google.com/apikey (free)
     groq: llama-3.3-70b-versatile    # key: GROQ_API_KEY, console.groq.com/keys (free)
     anthropic: claude-haiku-4-5      # key: ANTHROPIC_API_KEY (paid)
   temperature: 0.2
   max_tokens: 8192          # "thinking" models (Gemini Flash) count reasoning tokens here too
-  timeout_s: 60
-  max_retries: 3            # retries on 429 / 5xx with backoff, then templates
+  timeout_s: 120
+  max_retries: 2            # retries on 429 / 5xx with backoff, then fallback, then templates
   examples:                 # pre-generated advice for the demo / defense
     path: results/advice_examples.json
     n_creators: 40          # creators with checked advice
