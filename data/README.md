@@ -197,13 +197,25 @@ relative to the data collection window ending on 2024-12-09).
 ## Splits
 
 - Creators with fewer than 30 videos (`min_videos_per_creator`) are removed first.
-- Then an 80/20 train/test split, **stratified by `author_id`**, with `seed: 42`
-  (`config/default.yaml`), computed at runtime in
-  `creator_analytics.data.train_test_split_by_creator`.
+- Then a **per-creator chronological split with a 14-day embargo** (`split.method:
+  chrono_embargo` in `config/default.yaml`, `creator_analytics.data.chrono_split`):
+  - for every creator, the latest 20% of their videos (by publish time) go to **test**;
+  - earlier videos go to **train**, except those published less than 14 days before
+    the creator's first test video: they are marked `split = "embargo"` in
+    `dataset_index.parquet` and used nowhere. Their day-14 outcome would not be known
+    yet when the test period starts.
+- `target_rel` is centred on each creator's median over the train rows only.
+- Cross-validation inside train is chronological too: an expanding window in time within
+  each creator, with the same embargo.
 
-Why stratify by creator: after the midterm, the project compares per-creator models
-with one global model. Stratifying guarantees that every creator has videos in both train and test, so
-both approaches are evaluated on exactly the same videos.
+Why this design:
+- **Every creator is in both train and test**, so per-creator models and the global model
+  are evaluated on exactly the same videos.
+- **No look into the future.** The midterm used a random 80/20 split stratified by
+  creator. Notebook 08 showed that it leaked: account counters (followers, total likes)
+  grow almost monotonically, so the model could find train videos of the same creator
+  from the same days, whose outcome is not known yet in a real setting. The old split is
+  still available as `split.method: random` for comparison.
 
 ## Personal data
 

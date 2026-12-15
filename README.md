@@ -14,10 +14,11 @@ We want to predict how well a creator's video will perform **compared to that cr
 
 ## Approach
 
-1. **Relative target.** We predict `log1p(views at day 14)` minus the creator's own median. This removes "big account vs small account" and leaves the effect of the video itself.
-2. **Global baseline models** trained on all creators together (Random Forest, XGBoost, LightGBM, Ridge).
-3. **Per-creator models** trained on each creator's own history, compared against the global baseline. *(after the midterm)*
-4. **SHAP** to explain predictions, and optionally an LLM layer that turns SHAP output into plain-language advice.
+1. **Relative target.** We predict `log1p(views at day 14)` minus the creator's median over their *training* (older) videos. This removes "big account vs small account" and leaves the effect of the video itself.
+2. **Honest evaluation.** Per-creator chronological split: the latest 20% of each creator's videos are the test set, with a 14-day embargo between train and test (a video's day-14 outcome must already be known). Cross-validation is chronological too.
+3. **Global baseline models** trained on all creators together (Random Forest, XGBoost, LightGBM).
+4. **Per-creator models** trained on each creator's own history, compared against the global baseline.
+5. **SHAP** to explain predictions, and optionally an LLM layer that turns SHAP output into plain-language advice.
 
 ## Project status
 
@@ -26,11 +27,14 @@ We want to predict how well a creator's video will perform **compared to that cr
 | Data loading and cleaning | ✅ done |
 | EDA and target selection | ✅ done |
 | Feature engineering (106 features, leakage-checked) | ✅ done |
-| Global baseline models + comparison | ✅ done |
-| Feature group ablation | ✅ done |
-| Per-creator models vs global baseline | ⏳ after midterm |
-| SHAP analysis per creator | ⏳ after midterm |
-| LLM recommendations + demo app | ⏳ after midterm (optional) |
+| Global baseline models + feature group ablation | ✅ done |
+| Leakage audit → switch to a chronological split with embargo | ✅ done (NB08–09) |
+| Drift features and a rolling target (attempts to fix per-creator bias) | ✅ done, negative result (NB11–12, NB14) |
+| New features: follower growth, sound/hashtag trends, hooks | ⏳ in progress |
+| Final feature set, per-creator models vs global, SHAP | ⏳ next |
+| LLM recommendations + demo app | ⏳ optional |
+
+Detailed plan and owners: [`docs/plan.md`](docs/plan.md).
 
 ## Data
 
@@ -40,7 +44,7 @@ We want to predict how well a creator's video will perform **compared to that cr
 - `creator_daily`: daily account snapshots (followers, likes, video count)
 - `engagement_daily`: daily view/like/comment counts per video
 
-After cleaning and keeping creators with ≥ 30 videos: **200,616 videos from 1,437 creators**. The train/test split (80/20) is stratified by creator, so every creator appears in both, which per-creator models will need.
+After cleaning and keeping creators with ≥ 30 videos: **200,616 videos from 1,437 creators**. For every creator, the latest 20% of their videos go to test and the earlier ones to train, minus a 14-day embargo before the first test video. Every creator has videos in both parts, which per-creator models need.
 
 Raw data is not stored in git; `scripts/download_data.py` downloads it.
 
@@ -50,25 +54,28 @@ Raw data is not stored in git; `scripts/download_data.py` downloads it.
 - **The creator explains most of the views.** `author_id` alone explains 73% of the variance in absolute views. That's why we use a relative target.
 - **Feature effects differ between creators** (e.g. video duration helps some creators and hurts others). This motivates per-creator models.
 - **Leakage control:** features use only data available before publication; precomputed text statistics were dropped because their missingness depends on the collection date, not the content.
+- **The random split leaked (NB08).** Account counters (followers, total likes) grow almost monotonically, so they act as a "creator clock": with a random split the model found train videos of the same creator from the same days, whose outcome would not be known yet in reality. On a chronological split with embargo the models keep about two thirds of their gain over the trivial baseline.
+- **Per-creator bias is a stable creator offset, not drift (NB11, NB12).** Drift features and a rolling target (median of the last 10 known videos) did not remove it: the rolling baseline is too noisy and made the model worse. We keep `target_rel`; reducing this bias is a direct test for per-creator models.
 
-## Results (test set, relative target)
+## Results (chronological split with embargo, relative target)
 
-| Model | RMSE ↓ | MAE ↓ | R² ↑ | Spearman ↑ |
-|---|---|---|---|---|
-| C1 · LightGBM | **0.910** | 0.584 | **0.154** | 0.320 |
-| B1 · Random Forest | 0.911 | **0.579** | 0.153 | **0.326** |
-| B2 · XGBoost | 0.913 | 0.585 | 0.150 | 0.310 |
-| A2 · Creator mean (trivial) | 0.969 | 0.634 | 0.042 | 0.076 |
-| C2 · Ridge | 0.972 | 0.618 | 0.036 | 0.142 |
-| A1 · Predict 0 (trivial) | 1.000 | 0.603 | −0.021 | — |
+| Model | RMSE ↓ | MAE ↓ | R² ↑ | Spearman ↑ | Median per-creator Spearman ↑ |
+|---|---|---|---|---|---|
+| B1 · Random Forest | **0.998** | **0.649** | **0.089** | **0.253** | **0.189** |
+| B2 · XGBoost | 1.006 | 0.651 | 0.074 | 0.233 | 0.175 |
+| C1 · LightGBM | 1.008 | 0.652 | 0.070 | 0.231 | 0.169 |
+| A2 · Creator mean (trivial) | 1.033 | 0.684 | 0.024 | 0.069 | — |
+| A3 · Median of last 10 known videos (trivial) | 1.060 | 0.672 | −0.029 | 0.226 | −0.052 |
+| A1 · Predict 0 (trivial) | 1.069 | 0.669 | −0.045 | — | — |
 
-- All three tree models beat the trivial baselines by ~0.09 RMSE and are within 0.002 of each other.
-- R² ≈ 0.15 is expected: the relative target already removes the creator effect, and the remaining signal is about the content of a single video, which is much harder to predict.
-- **Ablation:** the account context group (followers, likes, growth) carries most of the signal; removing the emotion features *improves* test RMSE (0.913 → 0.906). We will audit the account context features for leakage before relying on them.
+- Raw RMSE is not comparable with the midterm numbers: the chronological test set is harder (even predict-0 goes from 1.000 to 1.069). Compare the gain over predict-0 instead: B1 gains 0.070 (0.089 on the old random split).
+- B1 Random Forest is now the best global model and significantly better than B2.
+- **Ablation on the chronological split:** only `creator_context` and `format` clearly help; the other groups are within fold noise. Emotion features were dropped (noise, no gain in CV).
+- The midterm results on the random split are kept in [`results/leaderboard.csv`](results/leaderboard.csv) (`split = random`) and in notebooks 04–07, but they are optimistic.
 
 <p align="center">
-  <img src="results/figures/nb06_leaderboard.png" width="48%">
-  <img src="results/figures/nb07_loo_contribution.png" width="48%">
+  <img src="results/figures/nb09_random_vs_chrono.png" width="48%">
+  <img src="results/figures/nb09_ablation_loo.png" width="48%">
 </p>
 
 Full experiment log: [`results/experiments.md`](results/experiments.md) · metrics: [`results/leaderboard.csv`](results/leaderboard.csv)
@@ -84,8 +91,14 @@ Full experiment log: [`results/experiments.md`](results/experiments.md) · metri
 | 05 | [Alternative models](notebooks/05-alternative-models.ipynb) | Global LightGBM and Ridge | |
 | 06 | [Model comparison](notebooks/06-model-comparison.ipynb) | Leaderboard and significance tests | |
 | 07 | [Feature ablation](notebooks/07-feature-ablation.ipynb) | Which feature groups matter | |
+| 08 | [Leakage audit](notebooks/08-leakage-audit.ipynb) | Why `creator_context` looked too strong: the random split leaked | |
+| 09 | [Chronological evaluation](notebooks/09-chrono-evaluation.ipynb) | Models and ablation on the chronological split with embargo | |
+| 10 | [FE baseline](notebooks/10-fe-baseline.ipynb) | Step-0 baseline for new features (RF without emotions, per-fold CV) | |
+| 11 | [Drift features](notebooks/11-drift-features.ipynb) | Creator form / drift features; negative result | |
+| 12 | [Rolling target](notebooks/12-rolling-target.ipynb) | Rolling target vs `target_rel`; negative result, `target_rel` kept | |
+| 14 | [Form / drift in the harness](notebooks/14-form-drift-harness.ipynb) | Form and drift groups on `target_rel`; both rejected | |
 
-All notebooks are committed with outputs, so results are visible without running them.
+Notebooks 04–07 use the old random split and are kept as a record of the midterm. All notebooks are committed with outputs, so results are visible without running them.
 
 ## How to run
 
@@ -97,7 +110,7 @@ All notebooks are committed with outputs, so results are visible without running
 git clone https://github.com/Shopska/Personalized_analysis_of_social_media.git
 cd Personalized_analysis_of_social_media
 make setup        # create .venv, install dependencies and the package
-make reproduce    # download data -> train global models -> evaluate
+make reproduce    # download data -> features -> chronological split -> train global models -> evaluate
 make test         # run tests
 ```
 
@@ -105,7 +118,7 @@ make test         # run tests
 
 ```
 ├── src/creator_analytics/   # all reusable code: data, targets, features, models, evaluation
-├── notebooks/               # 01–07, the analysis narrative
+├── notebooks/               # 01–14, the analysis narrative
 ├── tests/                   # pytest tests
 ├── scripts/                 # data download, ablation run
 ├── config/default.yaml      # paths, split, CV and feature settings
@@ -116,7 +129,7 @@ make test         # run tests
 
 ## Plan, related work and slides
 
-- [Plan to the final defense](docs/plan.md): next stages, priorities, risks
+- [Plan to the final defense](docs/plan.md): status, pre-registered rules, stages and owners
 - [Related work](docs/related-work.md): research, existing tools, and where our project fits
 - [Midterm slides](docs/slides/midterm.pdf)
 

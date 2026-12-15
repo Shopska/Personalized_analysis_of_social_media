@@ -4,17 +4,23 @@ Everything here is produced by the notebooks and **is committed**, so results ca
 
 | File | What's inside | Created by |
 |---|---|---|
-| `leaderboard.csv` | Test metrics of all models (RMSE, MAE, R², Spearman) + comparison with B2 | NB06 |
-| `metrics.json` | Key test and CV RMSE values, used for slides and the README | `make reproduce` (CLI) |
-| `experiments.md` | Log of all experiments: model, parameters, CV and test metrics, comments | NB04, NB05 |
-| `ablation.csv` | CV (and partly test) metrics for 27 feature group combinations | `scripts/run_ablation.py`, NB07 |
-| `predictions/nb04_predictions.parquet` | Test predictions of A1, A2, B1, B2 | NB04 |
-| `predictions/nb05_predictions.parquet` | Test predictions of C1, C2 | NB05 |
-| `predictions_global.parquet` | Test predictions of the global XGBoost (`y_true`, `y_pred`, `author_id`) | `make reproduce` (CLI) |
+| `leaderboard.csv` | Test metrics of all models (RMSE, MAE, R², Spearman, median per-creator Spearman) + comparison with B2 and with predict-0. Column `split`: `chrono_embargo` (current) or `random` (midterm) | NB06, NB09, `make reproduce` |
+| `metrics.json` | Key test and CV values, used for slides and the README; keys prefixed `chrono_embargo/` are current, unprefixed ones are from the random split | `make reproduce` (CLI) |
+| `experiments.md` | Log of all experiments: model, parameters, CV and test metrics, split, comments | NB04–NB12 |
+| `ablation.csv` | Feature group ablation on the **random** split (27 combinations) | `scripts/run_ablation.py`, NB07 |
+| `ablation_chrono_embargo.csv` | Feature group ablation on the chronological split with chronological CV | `scripts/run_ablation.py`, NB09 |
+| `cv_preprocessing_check.csv` | CV with preprocessing fitted globally vs inside each fold (difference is noise) | `scripts/compare_cv_preprocessing.py`, NB09 |
+| `fe_baseline.json` | Step-0 feature-engineering baseline (RF without emotions, per-fold chrono CV), Colab run; reference for new feature groups | `scripts/run_fe_eval.py baseline`, NB10 |
+| `fe_experiments.csv` | One row per feature-group candidate vs the step-0 baseline: CV per fold, delta, "better in k/4 folds", verdict | `scripts/run_fe_eval.py`, NB10, NB14 |
+| `drift_cv_check.csv` | CV per fold with and without drift / form features | `scripts/compare_drift_cv.py`, NB11 |
+| `baseline_discrepancy.csv` | Why the step-0 baselines differed (0.9965 vs 0.9987): grid over trees, preprocessing and feature set | `scripts/compare_baselines.py`, NB11 |
+| `predictions/nb04_predictions.parquet`, `nb05_predictions.parquet` | Test predictions on the random split (A1, A2, B1, B2, C1, C2) | NB04, NB05 |
+| `predictions/chrono_embargo_predictions.parquet` | Test predictions on the chronological split; **not in git**, re-created by `make reproduce` (needed by NB09) | `make reproduce` |
+| `predictions_global.parquet`, `per_creator_metrics_global.parquet` | Predictions and per-creator metrics of the old global XGBoost (random split), used by the Streamlit demo | old pipeline, to be regenerated |
 | `shap_global_test.parquet` | SHAP values on the test set, used by the Streamlit demo | old pipeline, to be regenerated |
 | `fe_baseline_local.json` | Step-0 harness baseline recomputed locally on `target_rel`, for local candidate runs (`run_fe_eval.py --baseline-path`); the default `fe_baseline.json` is Olia's Colab run | `scripts/run_fe_eval.py --baseline-path … baseline`, NB14 |
 | `roll_exclusions.csv` | Videos / creators dropped by the rolling target's 5-known-videos rule, by split and creator size | `scripts/compare_targets.py`, NB12 |
 | `target_comparison.csv`, `target_comparison_cv.csv`, `target_comparison_creators.parquet` | `target_rel` vs `target_roll` on the same videos: test metrics in log-views, CV per fold vs predict-0, per-creator bias | `scripts/compare_targets.py`, NB12 |
-| `figures/` | All figures from the notebooks; the prefix shows the source (`fig1–6` = NB02, `nb01_`, `nb04_`, `nb06_`, `nb07_`) | NB01–NB07 |
+| `figures/` | All figures from the notebooks; the prefix shows the source (`fig1–6` = NB02, `nbXX_` = notebook XX) | NB01–NB14 |
 
-All metrics are computed on the **relative target** on the held-out test split (40,124 videos). The test split is used only for final evaluation, never for tuning.
+All metrics are computed on the **relative target** (`target_rel`). Current results use the per-creator chronological split with a 14-day embargo; tuning, ablation and feature decisions use chronological CV inside train, and the test split is used only for final evaluation. Rows and keys marked `random` come from the midterm random split (40,124 test videos) and are optimistic: don't compare their raw RMSE with chrono results.
