@@ -44,10 +44,10 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     p.add_argument("--config", default="config/default.yaml")
-    p.add_argument("--groups", nargs="+", default=list(pcr.CANDIDATE_GROUPS))
-    p.add_argument("--cache-dir", default="data/interim/per_creator")
-    p.add_argument("--n-shuffles", type=int, default=3)
-    p.add_argument("--k-offset", type=float, default=5.0)
+    p.add_argument("--groups", nargs="+", help="default: config per_creator.groups")
+    p.add_argument("--cache-dir", help="default: config per_creator.cache_dir")
+    p.add_argument("--n-shuffles", type=int, help="default: config per_creator")
+    p.add_argument("--k-offset", type=float, help="default: config per_creator")
     p.add_argument("--out", default="results/per_creator_step8.json")
     p.add_argument(
         "--no-log", action="store_true", help="do not append to fe_experiments.csv"
@@ -58,6 +58,14 @@ def main() -> None:
     )
 
     cfg = load_config(args.config)
+    pc = cfg.get("per_creator") or {}
+    args.groups = args.groups or list(pc.get("groups", pcr.CANDIDATE_GROUPS))
+    args.cache_dir = args.cache_dir or pc.get("cache_dir", "data/interim/per_creator")
+    if args.n_shuffles is None:
+        args.n_shuffles = int(pc.get("n_shuffles", 3))
+    if args.k_offset is None:
+        args.k_offset = float(pc.get("k_offset", 5))
+    alphas = [float(a) for a in pc.get("alphas", pcr.ALPHAS)]
     data, _ = fe.load_feature_table(cfg["paths"]["processed_dir"])
     train = data[data["split"].eq("train")].reset_index(drop=True)
     base, base_groups = fe.load_base_table(cfg["paths"]["processed_dir"])
@@ -75,13 +83,19 @@ def main() -> None:
         train,
         args.groups,
         cache_dir=args.cache_dir,
+        alphas=alphas,
         k_offset=args.k_offset,
         n_shuffles=args.n_shuffles,
     )
     folds_table = res.pop("folds_table")
     Path("results").mkdir(exist_ok=True)
     folds_table.to_csv("results/per_creator_folds.csv", index=False)
-    res["k_offset"], res["n_shuffles"] = args.k_offset, args.n_shuffles
+    res["k_offset"], res["n_shuffles"], res["alphas"] = (
+        args.k_offset,
+        args.n_shuffles,
+        alphas,
+    )
+    res["global_excluded_groups"] = pcr.build_exclude_groups(cfg, args.groups)
     res["seconds"] = round(time.time() - t0)
     Path(args.out).write_text(
         json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8"

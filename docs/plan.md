@@ -36,13 +36,13 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 5 | Form/drift groups in the harness, re-run on the new target — **done — form and drift rejected (NB14)** | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks — **done (NB13): `follower_growth` kept (ΔCV RMSE −0.0015, better in 4/4 folds); `trends` and `hooks` dropped (worse in 4/4)** | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` — **ablation done (NB15): `timing`, `transcript`, `hashtags` dropped, 10 groups kept (CV RMSE 0.9971 → 0.9965); re-tune and `feature_spec.json` next** | OK |
-| 8 | Per-creator vs global, emotions in per-creator, SHAP — **first run (NB16, `per_creator.py`): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0063); `trends` = personal (beats offset and shuffled control in 4/4); `emotions` weak signal; `hooks`, `form` no. To re-run after step 7 with alpha up to 3000** | OK |
+| 8 | Per-creator vs global, emotions in per-creator, SHAP — **first run (NB16, `per_creator.py`): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0063); `trends` = personal (beats offset and shuffled control in 4/4); `emotions` weak signal; `hooks`, `form` no. Run 2 (on top of step 7, alpha up to 10 000, + `timing`): pending** | OK |
 | 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
 
 ## Step 8: rules fixed before running (NB16)
 
-- **Question:** do `hooks`, `trends`, `form`, `emotions` (all rejected for the global RF) help individual creators?
-- **Model:** global RF (step-0 features + `follower_growth`) → residuals (OOB on train) → per creator: `M0` = shrunk offset `sum(r)/(n+5)`; `+g` = offset + ridge slopes on group *g*, standardised within the creator, one `alpha` for all (chosen on fold 1 from 3/10/30/100/300).
+- **Question:** do `hooks`, `trends`, `form`, `emotions`, `timing` (all rejected for the global RF) help individual creators?
+- **Model:** global RF (step-0 features + `follower_growth`, minus `timing`/`transcript`/`hashtags` dropped in step 7) → residuals (OOB on train) → per creator: `M0` = shrunk offset `sum(r)/(n+5)`; `+g` = offset + ridge slopes on group *g*, standardised within the creator, one `alpha` for all (chosen on fold 1; run 1: 3…300, 300 won everywhere; run 2: 10…10 000).
 - **Control:** `+g_shuffled` = the same features permuted within the creator's train rows (3 shuffles, averaged).
 - **Verdict:** `personal` if `+g` beats `M0` and `+g_shuffled` in RMSE in 4/4 CV folds; `weak_signal` if it only beats `+g_shuffled` in 4/4; `no` otherwise. Also reported on folds 2–4 only (alpha chosen on fold 1).
 - **Advice:** per-creator slopes from fold 4 (`results/per_creator_coefs.csv`).

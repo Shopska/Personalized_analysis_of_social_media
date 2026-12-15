@@ -187,10 +187,26 @@ def test_run_caches_folds_and_resumes(tmp_path):
     out = pcr.run(
         cfg, train, cache_dir=tmp_path, fold_data_fn=fold_data_fn, n_shuffles=1
     )
-    assert calls == [["drift"]]
+    assert calls == [["drift", "transcript", "hashtags"]]
     assert len(list(tmp_path.glob("fold*.parquet"))) == 4
     v = {r["variant"] for r in out["verdicts"]}
     assert {"+hooks", "+emotions", "+all"} <= v
     # second run: everything cached, the fold builder is not called again
     pcr.run(cfg, train, cache_dir=tmp_path, fold_data_fn=fold_data_fn, n_shuffles=1)
     assert len(calls) == 1
+
+
+def test_build_exclude_groups_keeps_candidates_and_drops_step7_groups():
+    cfg = {
+        "features": {
+            "exclude_groups": ["emotions", "form", "drift", "hooks", "trends"]
+        },
+        "per_creator": {"global_drop_groups": ["timing", "transcript", "hashtags"]},
+    }
+    out = pcr.build_exclude_groups(
+        cfg, ["hooks", "trends", "form", "emotions", "timing"]
+    )
+    assert out == ["drift", "transcript", "hashtags"]
+    # timing not a candidate -> dropped from the build like the other step-7 groups
+    out = pcr.build_exclude_groups(cfg, ["hooks"])
+    assert "timing" in out and "hooks" not in out

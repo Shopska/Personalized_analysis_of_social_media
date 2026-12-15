@@ -134,6 +134,16 @@ fe_eval:
   step7_summary_path: results/fe_step7.json
   step7_smoke_creators: null   # smoke test only: random subset of N creators (NB15 QUICK)
 
+per_creator:
+  # Plan step 8 (scripts/run_per_creator.py, notebook 16): global RF + per-creator offset
+  # and ridge slopes on its OOB residuals, with a shuffled control (per_creator.py).
+  groups: [hooks, trends, form, emotions, timing]    # rejected for the global RF
+  global_drop_groups: [timing, transcript, hashtags] # dropped by the step-7 ablation (NB15)
+  alphas: [10, 30, 100, 300, 1000, 3000, 10000]      # run 1 had 3..300: 300 won everywhere
+  k_offset: 5
+  n_shuffles: 3
+  cache_dir: data/interim/per_creator
+
 tuning:
   n_iter_rf: 10
   n_iter_xgb: 15

@@ -1,13 +1,13 @@
 """Plan step 8: per-creator corrections on top of the global RF (two-stage model).
 
 Question: do the feature groups that did not help the **global** RF (hooks, trends,
-form, emotions) help **individual creators**? A group can matter for every creator but
-with different signs, and then it cancels out in one global model.
+form, emotions, timing) help **individual creators**? A group can matter for every
+creator but with different signs, and then it cancels out in one global model.
 
 Method (fixed before running):
 
-1. **Global RF** (step-0 features + ``follower_growth``, ``fe_eval.rf_params``) on each
-   chronological CV fold. Train rows get **out-of-bag** predictions
+1. **Global RF** (step-0 features + ``follower_growth``, minus the groups dropped by
+   the step-7 ablation; ``fe_eval.rf_params``) on each chronological CV fold. Train rows get **out-of-bag** predictions
    (``oob_score=True``): an in-sample RF prediction almost reproduces the train target,
    so its residuals would be ~0 and stage 2 would have nothing to learn from.
 2. **Residuals** ``r = y − global prediction`` (OOB on train, ordinary predict on val).
@@ -53,11 +53,13 @@ from creator_analytics.models import FoldData, fold_relative_target
 
 logger = logging.getLogger(__name__)
 
-CANDIDATE_GROUPS = ("hooks", "trends", "form", "emotions")
-GLOBAL_EXTRA_GROUPS = (
-    "follower_growth",
-)  # passed step 6, so it is in the global model
-ALPHAS = (3.0, 10.0, 30.0, 100.0, 300.0)  # NB16 run 1: 300 won for every group → widen next run
+CANDIDATE_GROUPS = ("hooks", "trends", "form", "emotions", "timing")
+# passed step 6: in the global model
+GLOBAL_EXTRA_GROUPS = ("follower_growth",)
+# dropped by the step-7 ablation (results/fe_step7.json); config per_creator
+GLOBAL_DROP_GROUPS = ("timing", "transcript", "hashtags")
+# NB16 run 1 used 3..300 and 300 won for every group, so the grid goes further now
+ALPHAS = (10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0, 10000.0)
 CLIP_Z = 5.0  # standardised val features are clipped to ±5 (no wild extrapolation)
 
 
@@ -89,11 +91,19 @@ def split_fold_columns(
 def build_exclude_groups(
     config: dict, groups: Iterable[str] = CANDIDATE_GROUPS
 ) -> list[str]:
-    """Main ``features.exclude_groups`` minus the groups this step needs built."""
+    """Groups left out of the fold build.
+
+    Main ``features.exclude_groups`` minus the groups this step needs, plus the groups
+    the step-7 ablation dropped from the global model (``per_creator.global_drop_groups``)
+    unless a dropped group is itself a candidate (``timing``: dropped globally, but
+    "when to post" may still differ between creators).
+    """
     need = set(groups) | set(GLOBAL_EXTRA_GROUPS)
-    return [
-        g for g in (config["features"].get("exclude_groups") or []) if g not in need
-    ]
+    pc = config.get("per_creator") or {}
+    drop = pc.get("global_drop_groups", GLOBAL_DROP_GROUPS)
+    main = config["features"].get("exclude_groups") or []
+    out = [g for g in main if g not in need]
+    return out + [g for g in drop if g not in need and g not in out]
 
 
 # ── Stage 1: global RF with OOB residuals ────────────────────────────────────
@@ -389,6 +399,7 @@ def verdicts(folds_table: pd.DataFrame, alpha_fold: int = 1) -> pd.DataFrame:
                 "alpha": a,
                 "n_cols": int(real["n_cols"].iloc[0]),
                 "rmse_mean": float(real["rmse"].mean()),
+                "alpha_at_grid_edge": a in (ft["alpha"].min(), ft["alpha"].max()),
                 "d_vs_M0": d0.round(6).tolist(),
                 "d_vs_null": dn.round(6).tolist(),
                 "share_better_vs_M0": real["share_better_vs_M0"]
