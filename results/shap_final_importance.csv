@@ -1,0 +1,68 @@
+feature,mean_abs_shap,direction,description
+total_likes_log,0.054955,0.748245,"Creator's total likes at publish time, log1p"
+likes_gain_7d_per_video,0.048369,0.812593,"Likes gained in the 7 days before publishing, per video, log1p"
+sticker_len_log,0.035422,0.782353,"On-screen text length in characters, log1p"
+follower_change_1d,0.028937,0.784082,"Follower change over the day before publishing, log scale"
+sticker_len_log_vs_creator,0.025923,0.90813,"On-screen text length in characters, log1p, relative to the creator's usual value"
+followers_log,0.02262,0.661832,"Followers at publish time, log1p"
+duration_log,0.02082,-0.506953,"Video duration, log1p(seconds)"
+likes_per_follower_log,0.020407,0.468031,"Total likes per follower at publish time, log scale"
+desc_len_log,0.017148,0.781881,"Description length in characters, log1p"
+disgust,0.015515,0.915513,Disgust score of the content
+desc_len_log_vs_creator,0.015207,0.814835,"Description length in characters, log1p, relative to the creator's usual value"
+follower_change_3d,0.014165,0.690364,"Follower change over the 3 days before publishing, log scale"
+n_hashtags_vs_creator,0.01397,0.912909,"Number of hashtags, relative to the creator's usual value"
+joy,0.013161,-0.494284,Joy score of the content
+anger,0.012534,0.821173,Anger score of the content
+videos_prev_7d,0.011135,-0.777956,Creator's videos in the 7 days before this one
+surprise,0.010546,0.420827,Surprise score of the content
+sadness,0.010416,-0.437305,Sadness score of the content
+creator_videos_log,0.01036,-0.25162,"Creator's total video count at publish time, log1p"
+duration_log_vs_creator,0.009481,-0.460831,"Video duration, log1p(seconds), relative to the creator's usual value"
+has_sticker_text,0.009148,0.76568,Video has on-screen text (0/1)
+following_log,0.009045,0.00956,"Accounts the creator follows at publish time, log1p"
+follower_change_14d,0.008888,-0.463426,"Follower change over the 14 days before publishing, log scale"
+follower_growth_7d,0.00867,0.627037,"Follower growth over the 7 days before publishing, log scale"
+music_source_duet,0.008024,-0.182676,music_source is duet (0/1)
+desc_n_words,0.006892,0.430867,Words in the description
+log_hours_since_prev_vs_creator,0.006537,-0.269545,"Hours since the creator's previous video, log1p, relative to the creator's usual value"
+log_hours_since_prev,0.006532,0.405949,"Hours since the creator's previous video, log1p"
+music_source_original,0.006109,0.854674,music_source is original (0/1)
+n_hashtags,0.005827,0.344105,Number of hashtags
+fear,0.005561,0.283278,Fear score of the content
+topic_Others,0.00459,0.654767,topic is Others (0/1)
+sound_prev_uses_log,0.004187,0.520448,"Earlier uses of this sound in the dataset, log1p"
+music_source_single_song,0.004126,0.597021,music_source is single_song (0/1)
+desc_n_emojis,0.003463,0.495766,Emojis in the description
+is_english,0.003258,0.692752,Description language detected as English (0/1)
+original_sound,0.003145,0.754086,Creator's own original sound (0/1)
+sound_prev_uses_log_vs_creator,0.002877,0.068489,"Earlier uses of this sound in the dataset, log1p, relative to the creator's usual value"
+topic_Shopping_Products,0.002678,0.396478,topic is Shopping_Products (0/1)
+desc_n_mentions,0.00249,0.184723,@-mentions in the description
+videos_prev_1d,0.002329,0.204783,Creator's videos in the 24 hours before this one
+creator_reused_sound,0.00214,0.562413,Creator has used this sound before (0/1)
+sound_prev_7d_log,0.002038,0.57029,"Uses of this sound in the previous 7 days, log1p"
+topic_Movies_TV_Books,0.001839,0.39485,topic is Movies_TV_Books (0/1)
+topic_Beauty_Fashion,0.001307,0.277719,topic is Beauty_Fashion (0/1)
+topic_Cooking_Food,0.001087,0.386305,topic is Cooking_Food (0/1)
+music_source_other,0.000919,-0.246084,music_source is other (0/1)
+topic_Life_hacks_Personal_growth,0.000817,0.216414,topic is Life_hacks_Personal_growth (0/1)
+topic_Lifestyle,0.00079,-0.286074,topic is Lifestyle (0/1)
+desc_has_question,0.000678,0.401102,Description contains a question mark (0/1)
+music_source_lv_sync,0.000647,0.182676,music_source is lv_sync (0/1)
+topic_Sports_Fitness,0.000647,0.154222,topic is Sports_Fitness (0/1)
+topic_Dance_Music,0.000642,0.291304,topic is Dance_Music (0/1)
+ratio_540p,0.00059,-0.450374,ratio is 540p (0/1)
+music_source_edit_page_search,0.000568,0.362248,music_source is edit_page_search (0/1)
+music_source_edit_page_recommend,0.000519,-0.016536,music_source is edit_page_recommend (0/1)
+music_source_edit_page_recommend_favourite,0.000487,0.229037,music_source is edit_page_recommend_favourite (0/1)
+music_source_shoot_page_recommend,0.00038,-0.323567,music_source is shoot_page_recommend (0/1)
+music_source_unknown,0.000305,0.129688,music_source is unknown (0/1)
+music_source_edit_page_recent,0.000286,0.161308,music_source is edit_page_recent (0/1)
+music_source_shoot_page_recommend_favourite,0.000281,0.256868,music_source is shoot_page_recommend_favourite (0/1)
+has_desc,0.000233,0.062055,Video has a description (0/1)
+music_source_video_capsule_recommend,0.000179,0.205918,music_source is video_capsule_recommend (0/1)
+created_by_ai,0.00012,0.086494,Video marked as AI-generated (0/1)
+music_source_shoot_page_search,0.000109,0.270417,music_source is shoot_page_search (0/1)
+ratio_other,8.4e-05,0.105867,ratio is other (0/1)
+is_first_in_window,3e-05,,First video of the creator in the dataset window (0/1)
