@@ -66,23 +66,59 @@ def test_strength_and_no_advice(monkeypatch):
     assert c.source == "none" and c.facts == [] and c.items == [rec.NO_ADVICE]
 
 
-def test_llm_output_with_new_numbers_falls_back(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+class FakeClient:
+    """Stands in for llm.LLMClient: returns a fixed JSON answer."""
 
-    def fake(facts, model=None):
-        items = ["порада 99%"] * len(facts)
-        allowed = set().union(*(rec._numbers(f.text) for f in facts))
-        if any(not rec._numbers(i) <= allowed for i in items):
-            raise ValueError("LLM added numbers that are not in the facts")
-        return items
+    name = "fake:model"
 
-    monkeypatch.setattr(rec, "_llm_rephrase", fake)
-    a = rec.build_advice(7, _inputs())
-    assert a.source == "templates" and "numbers" in a.note
-    monkeypatch.setattr(
-        rec, "_llm_rephrase", lambda facts, model=None: [f"ok {i}" for i in range(len(facts))]
-    )
-    assert rec.build_advice(7, _inputs()).source == "llm"
+    def __init__(self, answer=None, exc=None):
+        self.answer, self.exc, self.calls = answer, exc, []
+
+    def complete_json(self, system, user):
+        self.calls.append((system, user))
+        if self.exc:
+            raise self.exc
+        return self.answer
+
+
+def _good_items(facts):
+    out = []
+    for i, f in enumerate(facts, 1):
+        if f.detail.get("kind") == "strength":
+            t = f"Твоя сильна сторона, ~{f.effect_pct}%: варто зберегти."
+        else:
+            w = "частіше" if f.direction > 0 else "рідше"
+            t = f"Експеримент: спробуй {w} — у середньому ~{f.effect_pct}% різниці."
+        out.append({"id": i, "text": t})
+    return {"advice": out}
+
+
+def test_llm_items_accepted_and_bad_item_falls_back():
+    inp = _inputs()
+    facts = rec.collect_facts(7, inp)
+    ans = _good_items(facts)
+    ans["advice"][0]["text"] = "Експеримент: спробуй частіше — це дасть +99% переглядів."
+    a = rec.build_advice(7, inp, client=FakeClient(ans))
+    assert a.source == "mixed" and a.model == "fake:model"
+    assert a.item_sources == ["template", "llm", "llm"]
+    assert a.items[0] == facts[0].text  # replaced by the template
+    assert any("numbers" in p for p in a.problems[0])
+    # the LLM got the facts as JSON, nothing else
+    payload = FakeClient(_good_items(facts))
+    rec.build_advice(7, inp, client=payload)
+    sent = payload.calls[0][1]
+    assert '"effect_pct": 22' in sent and "followers" not in sent
+
+
+def test_llm_failure_or_no_client_gives_templates(monkeypatch):
+    from creator_analytics.llm import LLMError
+
+    a = rec.build_advice(7, _inputs(), client=FakeClient(exc=LLMError("HTTP 429")))
+    assert a.source == "templates" and "429" in a.note
+    assert a.items == [f.text for f in a.facts]
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    assert rec.build_advice(7, _inputs()).source == "templates"  # no key → templates
 
 
 def test_only_groups_that_passed_step8(monkeypatch):

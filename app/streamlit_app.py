@@ -26,7 +26,12 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from creator_analytics.features import FEATURE_DESCRIPTIONS  # noqa: E402
-from creator_analytics.recommend import build_shap_context, get_recommendations  # noqa: E402
+from creator_analytics.recommend import (  # noqa: E402
+    build_advice,
+    build_shap_context,
+    load_advice_examples,
+    load_advice_inputs,
+)
 
 # ------------------------------------------------------------------ #
 # Required result files                                               #
@@ -40,6 +45,18 @@ _REQUIRED = [
 # ------------------------------------------------------------------ #
 # Cached loaders                                                      #
 # ------------------------------------------------------------------ #
+
+
+@st.cache_data
+def load_examples(root: str) -> dict | None:
+    """Pre-generated advice (scripts/generate_advice_examples.py); no key / internet needed."""
+    return load_advice_examples(Path(root) / "results" / "advice_examples.json")
+
+
+@st.cache_resource
+def load_facts_inputs(root: str) -> dict:
+    """Checked facts for creators that are not in advice_examples.json (templates only)."""
+    return load_advice_inputs(Path(root) / "results")
 
 
 @st.cache_data
@@ -179,6 +196,8 @@ def main() -> None:
     shap_available = shap_df is not None
 
     all_aids = sorted(creator_stats["author_id"].unique())
+    examples = load_examples(str(ROOT))
+    cached_ids = set(examples["by_author"]) if examples else set()
     creator_labels = {aid: f"Creator {i+1:03d}" for i, aid in enumerate(all_aids)}
     label_to_aid = {v: k for k, v in creator_labels.items()}
 
@@ -191,7 +210,13 @@ def main() -> None:
         st.title("📊 Creator Analytics")
         st.caption("Персоналізований аналіз контент-стратегії TikTok-креаторів на основі SHAP.")
 
-        display_options = [_display_label(aid) for aid in all_aids]
+        only_cached = bool(cached_ids) and st.checkbox(
+            "Лише креатори з готовими порадами",
+            value=True,
+            help="Креатори з results/advice_examples.json — тексти згенеровані заздалегідь.",
+        )
+        shown_aids = [a for a in all_aids if str(a) in cached_ids] if only_cached else all_aids
+        display_options = [_display_label(aid) for aid in (shown_aids or all_aids)]
         selected_display = st.selectbox("Оберіть креатора:", display_options, index=0)
         selected_label = selected_display.split(" (")[0]
         author_id = label_to_aid[selected_label]
@@ -262,7 +287,7 @@ def main() -> None:
                         "#1565C0",
                         f"{selected_label} — топ ознаки",
                     )
-                    st.pyplot(fig, use_container_width=True)
+                    st.pyplot(fig, width="stretch")
                     plt.close(fig)
 
             global_top10 = global_importance.head(10)
@@ -274,7 +299,7 @@ def main() -> None:
                         "#E53935",
                         "Глобальна модель — топ ознаки",
                     )
-                    st.pyplot(fig, use_container_width=True)
+                    st.pyplot(fig, width="stretch")
                     plt.close(fig)
 
             m1, m2 = st.columns(2)
@@ -294,38 +319,53 @@ def main() -> None:
     with tab2:
         st.subheader("💡 Персональні рекомендації")
 
-        if not shap_available and not global_importance.empty:
-            st.info(
-                "SHAP розраховано тільки на глобальному рівні. "
-                "Рекомендації базуються на глобальних топ-ознаках."
+        _BOX = (
+            "<div style='background:#f0f4ff;padding:12px 16px;border-left:4px solid {c};"
+            "border-radius:4px;margin:8px 0'><b>{i}.</b> {t}</div>"
+        )
+        cached = examples["by_author"].get(str(author_id)) if examples else None
+        if cached is not None:
+            items = cached["items"]
+            meta = examples["meta"]
+            st.caption(
+                f"Готові тексти з `results/advice_examples.json` "
+                f"(модель: {meta.get('model', '?')}, {meta.get('generated_at', '')[:10]}). "
+                "Кожне речення LLM автоматично перевірене; якщо перевірка не пройшла — шаблон."
             )
-        elif not shap_available:
-            st.info(
-                "SHAP-дані ще не пораховані. "
-                "Запустіть NB07, щоб увімкнути персональні рекомендації."
-            )
-
-        regen_key = f"recs_{author_id}"
-        if regen_key not in st.session_state or st.button("🔄 Оновити рекомендації"):
-            with st.spinner("Генерую рекомендації…"):
-                recs = get_recommendations(ctx, use_llm=True)
-            st.session_state[regen_key] = recs
-
-        recs = st.session_state.get(regen_key, [])
-        if recs:
-            for i, rec in enumerate(recs, 1):
-                st.markdown(
-                    f"<div style='background:#f0f4ff;padding:12px 16px;"
-                    f"border-left:4px solid #1565C0;border-radius:4px;margin:8px 0'>"
-                    f"<b>{i}.</b> {rec}</div>",
-                    unsafe_allow_html=True,
-                )
         else:
-            st.info("Рекомендації недоступні.")
+            adv = build_advice(author_id, load_facts_inputs(str(ROOT)), use_llm=False)
+            items = [
+                {"text": t, "source": "none" if adv.source == "none" else "template", "fact": None}
+                for t in adv.items
+            ]
+            for it, f in zip(items, adv.facts):
+                it["fact"] = {
+                    "effect_pct": f.effect_pct,
+                    "source": f.source,
+                    "n_videos": f.detail.get("n_train") or f.detail.get("n_videos"),
+                }
+            st.caption("Цього креатора немає серед готових прикладів — показано шаблонні поради.")
+
+        for i, it in enumerate(items, 1):
+            color = {"llm": "#1565C0", "template": "#6D4C41"}.get(it["source"], "#9E9E9E")
+            st.markdown(_BOX.format(c=color, i=i, t=it["text"]), unsafe_allow_html=True)
+
+        facts = [it["fact"] for it in items if it.get("fact")]
+        if facts:
+            with st.expander("🔎 На яких перевірених фактах це базується"):
+                st.dataframe(
+                    pd.DataFrame(facts).drop(columns=["template", "id"], errors="ignore"),
+                    width="stretch",
+                )
+                st.caption(
+                    "Синя смуга — текст LLM, коричнева — шаблон. Особисті факти пройшли "
+                    "перестановковий тест (p ≤ 0.05 проти 19 перемішувань), SHAP-факти — з "
+                    "фінальної глобальної моделі. Відсоток — середня різниця переглядів."
+                )
 
         st.caption(
-            "Рекомендації базуються на SHAP-аналізі глобальної моделі. "
-            "Не є гарантією конкретних результатів."
+            "Поради — це закономірності в даних, які варто перевірити експериментом, "
+            "а не гарантія конкретних результатів."
         )
 
     # ================================================================ #
@@ -381,7 +421,7 @@ def main() -> None:
                             list(top10_idx),
                             [float(shap_row[f]) for f in top10_idx],
                         )
-                        st.pyplot(fig, use_container_width=True)
+                        st.pyplot(fig, width="stretch")
                         plt.close(fig)
                 except Exception as exc:
                     st.warning(f"Не вдалося відобразити SHAP: {exc}")

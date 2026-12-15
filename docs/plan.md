@@ -36,8 +36,16 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 5 | Form/drift groups in the harness, re-run on the new target — **done — form and drift rejected (NB14)** | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks — **done (NB13): `follower_growth` kept (ΔCV RMSE −0.0015, better in 4/4 folds); `trends` and `hooks` dropped (worse in 4/4)** | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` — **ablation done (NB15): `timing`, `transcript`, `hashtags` dropped, 10 groups kept (CV RMSE 0.9971 → 0.9965); re-tune and `feature_spec.json` next** | OK |
-| 8 | Per-creator vs global, emotions in per-creator, SHAP — **per-creator done (NB16, run 2 on top of step 7): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0061); `trends`, `form`, `emotions` = personal, `timing` weak signal, `hooks` no; AUC «beats creator median» 0.59, top-quarter hit rate 62 % vs 55 %; reliable per-creator advice above chance but not yet confirmed on val. SHAP + LLM layer: code ready (NB17: final global RF on all train → one test evaluation, reliability of personal advice on test, exact TreeSHAP, `recommend.build_advice` from checked facts only); run pending** | OK |
+| 8 | Per-creator vs global, emotions in per-creator, SHAP — **per-creator done (NB16, run 2 on top of step 7): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0061); `trends`, `form`, `emotions` = personal, `timing` weak signal, `hooks` no; AUC «beats creator median» 0.59, top-quarter hit rate 62 % vs 55 %; reliable per-creator advice above chance but not yet confirmed on val. SHAP + LLM layer: code ready (NB17: final global RF on all train → one test evaluation, reliability of personal advice on test, exact TreeSHAP, `recommend.build_advice` from checked facts only); run pending. LLM layer done (NB18, see "LLM layer" below); advice examples to generate after NB17** | OK |
 | 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
+
+## LLM layer: rules (NB18)
+
+- **Role of the LLM:** rephrasing only. Input = JSON of checked facts per creator (feature in Ukrainian, direction, effect in % of views, p-value, number of videos, template sentence). Facts = reliable personal slopes of step-8 groups (permutation test) + SHAP gaps / strengths of the final RF on actionable features. Creators without such facts get the "no reliable advice" text and no LLM call.
+- **Prompt:** no new features, numbers, reasons or examples; keep the direction; every tip framed as an experiment; no "гарантує / призводить / вірусний".
+- **Automatic check of every sentence** (`recommend.check_item`): numbers ⊆ {effect %, n videos}; the effect % present and every % equal to it; no concept (feature) outside the fact (concept dictionary, snake_case codes, other topic names, other emotions); direction word; experiment wording (strength → "keep"); banned words; ≤ 450 chars. A failed sentence → its template, the reason stored.
+- **Provider:** `llm.provider` in `config/default.yaml` (gemini | groq | anthropic | templates), one line.
+- **Defense:** advice generated once into `results/advice_examples.json` (40 creators with facts + 5 without); the demo reads the file — no key, no internet, no rate limit. Report: share of LLM sentences accepted and the rejection reasons (from the file's `meta` and `rejected_llm_because`).
 
 ## Step 8: rules fixed before running (NB16)
 

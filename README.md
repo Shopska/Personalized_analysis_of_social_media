@@ -32,7 +32,8 @@ We want to predict how well a creator's video will perform **compared to that cr
 | Drift features and a rolling target (attempts to fix per-creator bias) | ✅ done, negative result (NB11–12, NB14) |
 | New features: follower growth, sound/hashtag trends, hooks | ⏳ in progress |
 | Final feature set, per-creator models vs global, SHAP | ⏳ next |
-| LLM recommendations + demo app | ⏳ optional |
+| LLM recommendations (checked facts → LLM → automatic check, NB18) | ✅ code; examples to generate |
+| Demo app (rebuild on the final model) | ⏳ optional |
 
 Detailed plan and owners: [`docs/plan.md`](docs/plan.md).
 

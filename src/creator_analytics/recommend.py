@@ -12,16 +12,24 @@ Two sources of facts (notebook 17, plan step 8):
    and whose effect is monotone (|Spearman(value, SHAP)| ≥ ``min_direction``), the
    creator's mean SHAP says whether their usual value costs or helps them in the model.
 
-Each fact carries its numbers and a template sentence. The LLM (optional, Claude Haiku,
-``ANTHROPIC_API_KEY``) only rephrases the given facts: it gets no other data, and an
-answer that changes the number of items or brings in numbers that are not in the facts
-is rejected in favour of the templates. Without a key the templates are used.
+Each fact carries its numbers and a template sentence. The LLM (optional; provider in
+``config/default.yaml`` → ``llm.provider``: gemini | groq | anthropic | templates, see
+``llm.py``) gets only the facts as JSON and rephrases them as experiments. Every
+sentence of its answer is checked by :func:`check_item` (numbers and % = the fact's,
+no feature outside the fact, direction, experiment wording, no causal / hype words);
+a sentence that fails is replaced by its template. No key → templates.
+
+For the demo the advice is generated once (``scripts/generate_advice_examples.py``,
+notebook 18) into ``results/advice_examples.json``; the app only reads that file.
 
 Public API:
     load_advice_inputs(results_dir)        -> dict of the frames above (missing → None)
     personal_facts(reliability, author_id)  -> list[Fact]
     shap_facts(shap_values, importance, author_id) -> list[Fact]
-    build_advice(author_id, inputs, use_llm=True) -> Advice
+    collect_facts(author_id, inputs)        -> list[Fact] (personal first, then SHAP)
+    check_item(text, fact)                  -> list of problems (empty = accepted)
+    build_advice(author_id, inputs, use_llm=True, client=None) -> Advice
+    load_advice_examples(path)              -> pre-generated advice by author_id
 
 The older ``build_shap_context`` / ``get_recommendations`` (SHAP of the random-split
 model) are kept below for the current Streamlit demo.
@@ -33,6 +41,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -393,9 +402,12 @@ class Fact:
 class Advice:
     author_id: str
     facts: list[Fact]
-    items: list[str]  # what to show
-    source: str  # "llm" | "templates" | "none"
+    items: list[str]  # what to show, one per fact (or [NO_ADVICE])
+    source: str  # "llm" | "mixed" (some items fell back) | "templates" | "none"
     note: str = ""
+    item_sources: list[str] = field(default_factory=list)  # "llm" | "template", per item
+    problems: list[list[str]] = field(default_factory=list)  # why an LLM item was rejected
+    model: str = ""  # "gemini:gemini-flash-latest", "" for templates
 
 
 def load_advice_inputs(results_dir: str | Path = "results") -> dict:
@@ -466,15 +478,16 @@ def personal_facts(
             name = kind
             text = (
                 f"У твоїй власній історії {kind} в середньому набирають на ~{pct}% "
-                f"{'більше' if d > 0 else 'менше'} переглядів, ніж інші твої відео. Спробуй "
-                f"{'частіше' if d > 0 else 'рідше'} — це закономірність, а не гарантія."
+                f"{'більше' if d > 0 else 'менше'} переглядів, ніж інші твої відео. Експеримент: "
+                f"спробуй {'частіше' if d > 0 else 'рідше'} на кількох наступних відео й порівняй "
+                "з твоїм звичним рівнем — це закономірність, а не гарантія."
             )
         else:
             text = (
                 f"У твоїх власних відео: коли у відео більше {name}, ніж зазвичай у тебе, "
-                f"перегляди в середньому на ~{pct}% {'вищі' if d > 0 else 'нижчі'}. Спробуй "
-                f"{'частіше' if d > 0 else 'рідше'} — це закономірність твоєї історії, "
-                "а не гарантія."
+                f"перегляди в середньому на ~{pct}% {'вищі' if d > 0 else 'нижчі'}. Експеримент: "
+                f"спробуй {'частіше' if d > 0 else 'рідше'} на кількох наступних відео й "
+                "порівняй — це закономірність твоєї історії, а не гарантія."
             )
         facts.append(
             Fact(
@@ -541,7 +554,9 @@ def shap_facts(
                     f"Загальна модель (усі креатори) пов'язує {kind} з "
                     f"{'кращими' if d > 0 else 'гіршими'} переглядами, а в тебе таких відео "
                     f"{'мало' if d > 0 else 'багато'}: це в середньому знижує прогноз для "
-                    f"твоїх відео на ~{pct}%. Можна спробувати {'частіше' if d > 0 else 'рідше'}."
+                    f"твоїх відео на ~{pct}%. Експеримент: спробуй "
+                    f"{'частіше' if d > 0 else 'рідше'} "
+                    "на кількох наступних відео."
                 )
                 k = "gap"
             else:
@@ -574,8 +589,8 @@ def shap_facts(
             text = (
                 f"Загальна модель (усі креатори) пов'язує {'більше' if more else 'менше'} "
                 f"{name} з кращими переглядами, а твої відео зазвичай з іншого боку: це в "
-                f"середньому знижує прогноз для них на ~{pct}%. Можна спробувати "
-                f"{'більше' if more else 'менше'} {name}."
+                f"середньому знижує прогноз для них на ~{pct}%. Експеримент: спробуй "
+                f"{'більше' if more else 'менше'} {name} на кількох наступних відео."
             )
             kind = "gap"
         else:
@@ -605,43 +620,35 @@ def shap_facts(
     return facts
 
 
-_SYSTEM_PROMPT_FACTS = """\
+# ================================================================== #
+# LLM layer: facts as JSON → rephrased advice → automatic check       #
+# ================================================================== #
+#
+# The LLM (provider from config: gemini | groq | anthropic | templates, see llm.py)
+# gets ONLY the checked facts as JSON. Each answer item is checked by
+# :func:`check_item`; an item that fails is replaced by its template sentence, so a
+# bad LLM answer can never reach the creator.
+
+SYSTEM_PROMPT = """\
 Ти допомагаєш TikTok-креатору зрозуміти результати аналізу його відео.
-Тобі дають перелік перевірених фактів. Перепиши КОЖЕН факт як одну коротку пораду \
-(1–2 речення) українською, на «ти».
+Тобі дають JSON зі списком перевірених фактів про ЦЬОГО креатора. Для КОЖНОГО факту \
+напиши одну коротку пораду (1–2 речення) українською, на «ти».
+
 Правила:
-1. Не додавай нових фактів, причин, цифр чи порад, яких немає у фактах.
-2. Збережи всі числа (відсотки) і напрям (більше / менше) точно як у факті.
-3. Пиши «пов'язано з», «у середньому», а не «призводить до» чи «гарантує».
-4. Без кліше про «автентичність», «регулярність», «якісний контент».
-Відповідай лише JSON-масивом рядків, по одному на факт, у тому ж порядку."""
+1. Використовуй лише те, що є у факті. Не додавай нових ознак, тем, причин, порад, \
+прикладів чи чисел.
+2. Єдині числа, які можна писати: effect_pct цього факту (як «~N%») і, за бажання, \
+n_videos. Не пиши p-value, кількість відео для експерименту, години, дні чи інші числа.
+3. Збережи напрям точно як у полі "direction" і зміст поля "template".
+4. Подавай пораду як експеримент («Експеримент: спробуй … на кількох наступних відео \
+й порівняй»), а не як правило. Для kind = "strength" — порадь зберегти.
+5. Пиши «пов'язано з», «у середньому». Не пиши «гарантує», «призводить до», \
+«обов'язково», «вірусний».
+6. Не використовуй англійські назви ознак і snake_case.
+7. Без кліше про «автентичність», «регулярність», «якісний контент».
 
-
-def _numbers(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:[.,]\d+)?", text))
-
-
-def _llm_rephrase(facts: list[Fact], model: str | None = None) -> list[str]:
-    import anthropic
-
-    client = anthropic.Anthropic()
-    msg = "\n".join(f"{i}. {f.text}" for i, f in enumerate(facts, 1))
-    resp = client.messages.create(
-        model=model or os.environ.get("RECOMMEND_MODEL", "claude-haiku-4-5-20251001"),
-        max_tokens=800,
-        system=_SYSTEM_PROMPT_FACTS,
-        messages=[{"role": "user", "content": "Факти:\n" + msg}],
-    )
-    text = resp.content[0].text.strip()
-    text = text[text.find("[") : text.rfind("]") + 1]
-    items = [str(x).strip() for x in json.loads(text)]
-    if len(items) != len(facts):
-        raise ValueError("LLM changed the number of items")
-    allowed = set().union(*(_numbers(f.text) for f in facts))
-    if any(not _numbers(it) <= allowed for it in items):
-        raise ValueError("LLM added numbers that are not in the facts")
-    return items
-
+Відповідай лише JSON-об'єктом:
+{"advice": [{"id": <id факту>, "text": "<порада>"}, ...]} — по одному елементу на факт."""
 
 NO_ADVICE = (
     "Для цього креатора немає порад, які пройшли перевірку надійності: на його відео "
@@ -649,14 +656,201 @@ NO_ADVICE = (
     "Чесніше нічого не радити, ніж радити навмання."
 )
 
+# --- what the checker looks for ------------------------------------------------------
+# Concepts a sentence can talk about. An item may mention only the concepts that its own
+# fact's template mentions (so the LLM cannot bring in a feature that was not given).
+CONCEPTS: dict[str, str] = {
+    "duration": r"тривал|довш\w* відео|коротш\w* відео|довжин\w* відео",
+    "ai": r"\bШІ\b|штучн\w* інтелект",
+    "pause": r"пауз|перерв",
+    "frequency": r"публікацій за |частот\w* публікац|скільки публікуєш",
+    "description": r"опис",
+    "emoji": r"емодзі|емоджі|смайл",
+    "mention": r"згад|@",
+    "hashtag": r"хештег|гештег|хэштег|#",
+    "sticker": r"текст\w* на екрані|напис\w* на екрані|субтитр",
+    "speech": r"мовлен|говориш|закадров|голос",
+    "sound": r"звук|музик|трек|саунд|пісн",
+    "hour": r"годин|протягом дня|час\w* публікац|зранку|ввечері|вечор|вранці",
+    "weekend": r"вихідн|будн",
+    "hook": r"хук|на початку|перш\w+ секунд",
+    "question": r"питан|запитан",
+    "emotion": r"емоці|емоційн|настр[оі]",
+    "emo_joy": r"радіс|радісн|весел",
+    "emo_anger": r"гнів|злост|злість|\bзл[аиі]\b",
+    "emo_surprise": r"здивуван|несподіван",
+    "emo_sadness": r"\bсум\b|сумн|смут",
+    "emo_disgust": r"відраз|огид",
+    "emo_fear": r"страх|страш|тривожн|ляк",
+    "topic": r"темати|на тему|\bтем[аиуі]\b",
+    "format": r"формат\w* кадру|у форматі|вертикальн|горизонтальн",
+}
+_CONCEPT_RE = {k: re.compile(v, re.IGNORECASE) for k, v in CONCEPTS.items()}
+_SNAKE_RE = re.compile(r"\b[a-z]+_[a-z0-9_]+\b")
+_BANNED_RE = re.compile(
+    r"гарантує|гарантовано|гарантуємо|гарантую|призвод|призвед|спричин|обов['’]язково|"
+    r"вірусн|100\s*%",
+    re.IGNORECASE,
+)
+_EXPERIMENT_RE = re.compile(r"експеримент|спробу|протесту|перевір", re.IGNORECASE)
+_MORE_RE = re.compile(r"частіше|більше|додава|збільш", re.IGNORECASE)
+_LESS_RE = re.compile(r"рідше|менше|зменш|уника|раніше", re.IGNORECASE)
+_KEEP_RE = re.compile(r"збереж|зберіга|продовж|тримай", re.IGNORECASE)
+_PCT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+MAX_ITEM_CHARS = 450
 
-def build_advice(
-    author_id,
-    inputs: dict,
-    use_llm: bool = True,
-    max_personal: int = 3,
-    max_shap: int = 2,
-) -> Advice:
+
+def _numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+(?:[.,]\d+)?", text))
+
+
+def concepts_in(text: str) -> set[str]:
+    return {k for k, rx in _CONCEPT_RE.items() if rx.search(text)}
+
+
+def fact_kind(f: Fact) -> str:
+    return "personal" if f.source == "personal" else str(f.detail.get("kind", "gap"))
+
+
+def fact_payload(f: Fact, i: int) -> dict:
+    """What the LLM sees about one fact: only checked numbers, no raw data."""
+    kind = fact_kind(f)
+    if kind == "strength":
+        direction = "зберегти як є"
+    else:
+        direction = "частіше / більше" if f.direction > 0 else "рідше / менше"
+    out = {
+        "id": i,
+        "source": (
+            "особиста історія креатора"
+            if f.source == "personal"
+            else "загальна модель на всіх креаторах"
+        ),
+        "kind": kind,
+        "feature": f.name,
+        "direction": direction,
+        "effect_pct": f.effect_pct,
+        "template": f.text,
+    }
+    if f.source == "personal":
+        out["p_value"] = f.detail.get("p_value")
+        out["n_videos"] = f.detail.get("n_train")
+    else:
+        out["n_videos"] = f.detail.get("n_videos")
+    return out
+
+
+def facts_json(facts: list[Fact]) -> str:
+    return json.dumps(
+        {"facts": [fact_payload(f, i) for i, f in enumerate(facts, 1)]},
+        ensure_ascii=False,
+        indent=1,
+    )
+
+
+def check_item(text: str, fact: Fact, known_topics: set[str] | None = None) -> list[str]:
+    """Problems of one LLM sentence for ``fact`` (empty list = accepted).
+
+    1. not empty, not too long;
+    2. every number is this fact's ``effect_pct`` or its ``n_videos``; every
+       percentage equals ``effect_pct``; ``effect_pct`` itself is there;
+    3. no concept (feature) that this fact's template does not talk about, no
+       snake_case feature codes, no topic name of another topic;
+    4. the direction word matches the fact; gaps / personal facts read as an experiment;
+    5. no causal or hype words ("гарантує", "призводить", "вірусний", …).
+    """
+    probs: list[str] = []
+    t = (text or "").strip()
+    if not t:
+        return ["empty"]
+    if len(t) > MAX_ITEM_CHARS:
+        probs.append(f"too long: {len(t)} chars")
+    pct = str(fact.effect_pct)
+    n_vid = fact.detail.get("n_train") or fact.detail.get("n_videos")
+    allowed_numbers = {pct} | ({str(int(n_vid))} if n_vid else set())
+    extra = _numbers(t) - allowed_numbers
+    if extra:
+        probs.append(f"numbers not in the facts: {sorted(extra)}")
+    pcts = {m.replace(",", ".") for m in _PCT_RE.findall(t)}
+    if pcts - {pct}:
+        probs.append(f"wrong percent: {sorted(pcts)} != {pct}%")
+    if pct not in pcts:
+        probs.append(f"effect missing: {pct}%")
+    own = concepts_in(fact.text) | concepts_in(fact.name)
+    if any(c.startswith("emo_") for c in own):
+        own.add("emotion")  # "відео, де переважає радість" → may say "емоція радості"
+    foreign = concepts_in(t) - own
+    if foreign:
+        probs.append(f"features not in the fact: {sorted(foreign)}")
+    codes = set(_SNAKE_RE.findall(t))
+    if codes:
+        probs.append(f"feature codes: {sorted(codes)}")
+    if known_topics:
+        own_t = fact.feature[len("topic_") :].lower() if fact.feature.startswith("topic_") else ""
+        low = t.lower()
+        other = {x for x in known_topics if x.lower() != own_t and len(x) > 3 and x.lower() in low}
+        if other:
+            probs.append(f"other topics: {sorted(other)}")
+    kind = fact_kind(fact)
+    if kind == "strength":
+        if not _KEEP_RE.search(t):
+            probs.append("strength without 'keep'")
+    else:
+        if not (_MORE_RE if fact.direction > 0 else _LESS_RE).search(t):
+            probs.append("direction word missing")
+        if not _EXPERIMENT_RE.search(t):
+            probs.append("not framed as an experiment")
+    if _BANNED_RE.search(t):
+        probs.append(f"banned wording: {_BANNED_RE.search(t).group(0)!r}")
+    return probs
+
+
+def _llm_items(
+    facts: list[Fact], client, known_topics: set[str] | None = None
+) -> tuple[list[str], list[str], list[list[str]]]:
+    """Ask the LLM once, check every item; a failed item → its template.
+
+    Returns (items, item_sources, problems). Raises ``llm.LLMError`` if the call fails.
+    """
+    out = client.complete_json(SYSTEM_PROMPT, "Факти:\n" + facts_json(facts))
+    raw = out.get("advice", [])
+    by_id: dict[int, str] = {}
+    if isinstance(raw, list):
+        for k, x in enumerate(raw, 1):
+            if isinstance(x, dict):
+                try:
+                    by_id[int(x.get("id", k))] = str(x.get("text", ""))
+                except (TypeError, ValueError):
+                    continue
+            elif isinstance(x, str):
+                by_id[k] = x
+    items, sources, problems = [], [], []
+    for i, f in enumerate(facts, 1):
+        txt = by_id.get(i, "").strip()
+        p = check_item(txt, f, known_topics) if txt else ["missing in the answer"]
+        if p:
+            items.append(f.text)
+            sources.append("template")
+        else:
+            items.append(txt)
+            sources.append("llm")
+        problems.append(p)
+    return items, sources, problems
+
+
+def _default_settings():
+    from creator_analytics.llm import LLMSettings
+
+    cfg_path = Path(__file__).resolve().parents[2] / "config" / "default.yaml"
+    cfg = None
+    if cfg_path.exists():
+        import yaml
+
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    return LLMSettings.from_config(cfg)
+
+
+def collect_facts(author_id, inputs: dict, max_personal: int = 3, max_shap: int = 2) -> list[Fact]:
     """Personal checked slopes first, then SHAP facts (no duplicate features)."""
     facts = personal_facts(
         inputs.get("reliability"), author_id, max_personal, inputs.get("allowed_variants")
@@ -666,17 +860,124 @@ def build_advice(
         if f.feature not in seen:
             facts.append(f)
             seen.add(f.feature)
+    return facts
+
+
+def known_topics(inputs: dict) -> set[str]:
+    names: set[str] = set()
+    rel = inputs.get("reliability")
+    if rel is not None and "feature" in rel.columns:
+        names |= {
+            f[len("topic_") :] for f in rel["feature"].unique() if str(f).startswith("topic_")
+        }
+    sv = inputs.get("shap_values")
+    if sv is not None:
+        names |= {c[len("topic_") :] for c in sv.columns if str(c).startswith("topic_")}
+    return names
+
+
+def build_advice(
+    author_id,
+    inputs: dict,
+    use_llm: bool = True,
+    max_personal: int = 3,
+    max_shap: int = 2,
+    client=None,
+    settings=None,
+) -> Advice:
+    """Advice for one creator from checked facts.
+
+    ``client``: an :class:`creator_analytics.llm.LLMClient` (or anything with
+    ``complete_json`` and ``name``); ``None`` → built from ``settings`` (default: the
+    ``llm`` section of ``config/default.yaml``). No client (provider ``templates`` or
+    no API key) → template sentences.
+    """
+    aid = str(author_id)
+    facts = collect_facts(author_id, inputs, max_personal, max_shap)
     if not facts:
-        return Advice(str(author_id), [], [NO_ADVICE], "none")
-    if use_llm and os.environ.get("ANTHROPIC_API_KEY"):
-        try:
-            return Advice(str(author_id), facts, _llm_rephrase(facts), "llm")
-        except Exception as e:  # any API / parsing / check failure → templates
-            return Advice(
-                str(author_id),
-                facts,
-                [f.text for f in facts],
-                "templates",
-                note=f"LLM skipped: {type(e).__name__}: {e}",
-            )
-    return Advice(str(author_id), facts, [f.text for f in facts], "templates")
+        return Advice(aid, [], [NO_ADVICE], "none")
+    templates = [f.text for f in facts]
+    tmpl = Advice(
+        aid,
+        facts,
+        templates,
+        "templates",
+        item_sources=["template"] * len(facts),
+        problems=[[] for _ in facts],
+    )
+    if not use_llm:
+        return tmpl
+    if client is None:
+        from creator_analytics.llm import get_client
+
+        client = get_client(settings or _default_settings())
+    if client is None:
+        return tmpl
+    try:
+        items, sources, problems = _llm_items(facts, client, known_topics(inputs))
+    except Exception as e:  # network / quota / bad JSON → templates for all items
+        tmpl.note = f"LLM skipped: {type(e).__name__}: {e}"[:300]
+        tmpl.model = getattr(client, "name", "")
+        return tmpl
+    n_llm = sources.count("llm")
+    source = "llm" if n_llm == len(facts) else ("mixed" if n_llm else "templates")
+    note = "" if n_llm == len(facts) else f"{len(facts) - n_llm} item(s) replaced by templates"
+    return Advice(aid, facts, items, source, note, sources, problems, getattr(client, "name", ""))
+
+
+# ------------------------------------------------------------------ #
+# Pre-generated examples (results/advice_examples.json)               #
+# ------------------------------------------------------------------ #
+EXAMPLES_FILE = "advice_examples.json"
+
+
+def advice_to_dict(a: Advice) -> dict:
+    return {
+        "author_id": a.author_id,
+        "source": a.source,
+        "model": a.model,
+        "note": a.note,
+        "items": [
+            {
+                "text": txt,
+                "source": a.item_sources[i] if i < len(a.item_sources) else "template",
+                "rejected_llm_because": (a.problems[i] if i < len(a.problems) else []),
+                "fact": fact_payload(a.facts[i], i + 1) | {"feature_code": a.facts[i].feature},
+            }
+            for i, txt in enumerate(a.items)
+            if i < len(a.facts)
+        ]
+        or [{"text": a.items[0], "source": "none", "rejected_llm_because": [], "fact": None}],
+    }
+
+
+def examples_document(advices: list[Advice], meta: dict) -> dict:
+    counts: dict[str, int] = {}
+    for a in advices:
+        counts[a.source] = counts.get(a.source, 0) + 1
+    n_items = sum(len(a.facts) for a in advices)
+    n_llm = sum(a.item_sources.count("llm") for a in advices)
+    return {
+        "meta": {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "n_creators": len(advices),
+            "creators_by_source": counts,
+            "items_total": n_items,
+            "items_from_llm": n_llm,
+            "items_from_templates": n_items - n_llm,
+        }
+        | meta,
+        "creators": [advice_to_dict(a) for a in advices],
+    }
+
+
+def load_advice_examples(path: str | Path = Path("results") / EXAMPLES_FILE) -> dict | None:
+    """``results/advice_examples.json`` as a dict keyed by author_id (None if absent)."""
+    p = Path(path)
+    if not p.exists():
+        return None
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    return {
+        "meta": doc.get("meta", {}),
+        "by_author": {str(c["author_id"]): c for c in doc["creators"]},
+    }
