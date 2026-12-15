@@ -161,3 +161,17 @@ def test_cv_per_fold_rolling_target_skips_missing_rows_and_keeps_folds():
         assert r["n_scored"] == df["target_roll"].iloc[va].notna().sum()
         y_va = df["target_roll"].iloc[va].dropna()
         assert r["rmse_zero"] == pytest.approx(np.sqrt(np.mean(y_va**2)))  # no re-centring
+
+
+def test_harness_groups_include_extra_feature_set_groups():
+    spec = _spec()
+    spec["feature_sets"] = {
+        "drift": {
+            "features": spec["features"] + ["form_std10", "drift_med10"],
+            "groups": {**spec["groups"], "form": ["form_std10"], "drift": ["drift_med10"]},
+        }
+    }
+    groups = fe_eval.harness_groups(spec)
+    assert groups["form"] == ["form_std10"] and groups["drift"] == ["drift_med10"]
+    assert {g: groups[g] for g in spec["groups"]} == spec["groups"]
+    assert set(fe_eval.harness_groups(_spec())) == set(_spec()["groups"])  # no feature_sets
