@@ -25,7 +25,7 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 2 | Fix the rules above | OK |
 | 3 | Rolling target, leakage test, NB12 old vs new — **done — criterion not met, target_rel kept (NB12)** | AS |
 | 4 | Step 0 baseline on the new target — **skipped: baseline already on target_rel** | AS |
-| 5 | Form/drift groups in the harness, re-run on the new target | AS |
+| 5 | Form/drift groups in the harness, re-run on the new target — **done — form and drift rejected (NB14)** | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` | OK |
 | 8 | Per-creator vs global, emotions in per-creator, SHAP | OK |

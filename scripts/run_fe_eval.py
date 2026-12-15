@@ -13,7 +13,11 @@ Later steps — compare a candidate with the saved baseline:
 
     python scripts/run_fe_eval.py candidate --step 1 --add-group creator_form
     python scripts/run_fe_eval.py candidate --step 4 --drop-group music
-    python scripts/run_fe_eval.py candidate --step 5 --add-group form
+    python scripts/run_fe_eval.py --baseline-path results/fe_baseline_local.json \
+        candidate --step 5 --add-group form
+
+    --baseline-path overrides fe_eval.baseline_path (e.g. a baseline recomputed in
+    another environment; the candidate must run in the same one).
 
     Groups: those of feature_spec.json plus the groups of its extra feature sets
     (form, drift; fe_eval.harness_groups).
@@ -198,6 +202,12 @@ def cmd_candidate(cfg: dict, args) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--config", default="config/default.yaml")
+    p.add_argument(
+        "--baseline-path",
+        default=None,
+        help="baseline JSON to write (baseline) or compare with (candidate); "
+        "default fe_eval.baseline_path",
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("baseline", help="step 0: score and save the no-emotions RF baseline")
     b.add_argument("--no-reference", action="store_true", help="skip the all-features run")
@@ -210,6 +220,8 @@ def main() -> None:
     args = p.parse_args()
 
     cfg = load_config(args.config)
+    if args.baseline_path:
+        cfg["fe_eval"]["baseline_path"] = args.baseline_path
     {"baseline": cmd_baseline, "candidate": cmd_candidate}[args.cmd](cfg, args)
 
 
