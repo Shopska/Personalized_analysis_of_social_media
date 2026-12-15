@@ -17,6 +17,14 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 - **Comparison:** old and new targets on the same videos, errors in log-views.
 - **Reproducibility:** all runs in one environment; `n_estimators`, seed and folds fixed in the harness; the baseline is recomputed after any environment change (Colab vs local noise reaches 0.003 RMSE per fold).
 
+## Step 7 rule (fixed before running)
+
+- **Baseline:** step-0 features (no emotions) + `follower_growth` (kept at step 6), per-fold preprocessing, the same 4 chrono folds; baseline and every candidate in one run, one environment.
+- **Ablation:** remove one group at a time. Δ = RMSE without the group − baseline RMSE, per fold.
+- **Drop a group** if the mean Δ ≤ 0 and Δ > 0 in at most 1 of 4 folds: the group adds nothing stable, so the simpler model wins. Otherwise keep it.
+- **Check:** if two or more groups are dropped, score the baseline minus all of them together; if that is worse in 3 or more folds, put back the group with the largest positive mean Δ and re-check.
+- **Then:** re-tune the RF on the kept set with the same folds, and write `feature_spec.json` (input of step 8).
+
 ## Stages
 
 | # | Task | Owner |

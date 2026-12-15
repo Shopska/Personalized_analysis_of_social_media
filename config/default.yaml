@@ -126,6 +126,12 @@ fe_eval:
   step6_groups: [follower_growth, trends, hooks]
   step6_baseline_name: S0_RF_no_emotions_perfold
   step6_summary_path: results/fe_step6.json
+  # Step 7 (scripts/run_fe_eval.py step7, notebook 15): leave-one-group-out ablation on
+  # step 0 + the groups kept at step 6, per-fold preprocessing (rule in docs/plan.md).
+  step7_add_groups: [follower_growth]
+  step7_baseline_name: S7_base
+  step7_max_worse_folds: 1
+  step7_summary_path: results/fe_step7.json
 
 tuning:
   n_iter_rf: 10

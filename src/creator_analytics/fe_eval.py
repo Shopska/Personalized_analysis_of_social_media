@@ -16,6 +16,8 @@ The test split is never touched here: all choices are made on CV only.
 Public API:
     resolve_features   – spec features minus excluded groups / features
     harness_groups     – groups a candidate can add (main groups + form / drift)
+    run_group_ablation – step 7: leave-one-group-out on the per-fold baseline
+    ablation_verdict   – step 7 rule: drop a group or keep it
     cv_per_fold        – per-fold CV metrics of the fixed RF on a feature list
     compare_folds      – fold-by-fold Δ vs the baseline and a verdict
     save_baseline / load_baseline / check_same_folds
@@ -444,4 +446,116 @@ def run_group_candidates(
     if combine_kept and len(kept) > 1:
         name = "+" + "+".join(kept)
         summary["candidates"][name] = candidate(name, kept)
+    return summary
+
+
+# ── Step 7: group ablation on the per-fold baseline ──────────────────────────
+
+
+def ablation_verdict(cmp: dict, max_worse_folds: int = 1) -> str:
+    """Verdict for removing a group (``cmp`` = :func:`compare_folds` of without − with).
+
+    ``drop`` – without the group the mean ΔRMSE is ≤ 0 and RMSE gets worse (Δ > 0) in at
+    most ``max_worse_folds`` folds: the group adds nothing stable, the simpler model wins.
+    ``keep`` – otherwise.
+    """
+    n_worse = sum(d > 0 for d in cmp["delta_per_fold"])
+    return "drop" if cmp["delta_mean"] <= 0 and n_worse <= max_worse_folds else "keep"
+
+
+def run_group_ablation(
+    config: dict,
+    train: pd.DataFrame,
+    add_groups: Iterable[str] = (),
+    groups: Iterable[str] | None = None,
+    fold_data_fn=None,
+    step: int = 7,
+    log: bool = True,
+    max_worse_folds: int = 1,
+) -> dict:
+    """Leave-one-group-out ablation with per-fold preprocessing.
+
+    Baseline = step-0 features (no emotions) + ``add_groups`` (the groups kept at step 6),
+    folds built once with :func:`pipeline.cv_fold_data`. Each candidate is the baseline
+    minus one group's columns, scored on the same folds. A group is dropped by
+    :func:`ablation_verdict`. If any group is dropped, the baseline minus all of them is
+    scored too, as a check that the removals do not add up to a loss. ``groups`` limits
+    the groups tried (default: every group present in the baseline folds).
+    """
+    if fold_data_fn is None:
+        from creator_analytics.pipeline import cv_fold_data as fold_data_fn
+    ev, seed = config["fe_eval"], config["seed"]
+    add_groups = list(add_groups)
+    main_excl = list(config["features"].get("exclude_groups") or [])
+    excl = {
+        "exclude_groups": ev.get("exclude_groups", []),
+        "exclude_features": ev.get("exclude_features", []),
+        "exclude_prefixes": ev.get("exclude_prefixes", []),
+    }
+    base_name = ev.get("step7_baseline_name", "S7_base")
+
+    folds = fold_data_fn(config, train, [g for g in main_excl if g not in add_groups])
+    base_feats = fold_feature_lists(folds, **excl)
+
+    def score(feats):
+        return cv_per_fold(train, feats, folds, ev["rf_params"], seed=seed)
+
+    def group_cols(g: str) -> list[list[str]]:
+        return [[c for c in f.groups.get(g, []) if c in fl] for f, fl in zip(folds, base_feats)]
+
+    present = [g for g in dict.fromkeys(g for f in folds for g in f.groups) if any(group_cols(g))]
+    tried = [g for g in (groups if groups is not None else present) if g in present]
+    skipped = [g for g in (groups or []) if g not in present]
+    if skipped:
+        logger.warning("Not in the baseline folds, skipped: %s", skipped)
+
+    base_res = score(base_feats)
+    summary = {
+        "baseline": {
+            "name": base_name,
+            "added_groups": add_groups,
+            "n_features_per_fold": [len(f) for f in base_feats],
+            "cv_rmse_per_fold": base_res["rmse"].round(6).tolist(),
+            "cv_rmse_mean": float(base_res["rmse"].mean()),
+            "cv_spearman_mean": float(base_res["spearman"].mean()),
+            "cv_median_creator_spearman_mean": float(base_res["median_creator_spearman"].mean()),
+            "folds": fold_signature(folds),
+        },
+        "rule": f"drop if mean ΔRMSE ≤ 0 and worse in ≤ {max_worse_folds} fold(s)",
+        "candidates": {},
+    }
+    if log:
+        note = "per-fold preprocessing; step 0 + " + (", ".join(add_groups) or "nothing")
+        append_log(ev["log_path"], _log_row(step, base_name, "", base_feats, base_res, None, note))
+
+    def candidate(name: str, removed: list[str]) -> dict:
+        rm = set().union(*(set(c) for g in removed for c in group_cols(g)))
+        feats = [[c for c in fl if c not in rm] for fl in base_feats]
+        res = score(feats)
+        cmp = compare_folds(base_res["rmse"], res["rmse"])
+        out = {
+            "removed_groups": removed,
+            "removed_features_per_fold": [
+                sorted(set(fl) - set(f)) for fl, f in zip(base_feats, feats)
+            ],
+            "cv_rmse_per_fold": res["rmse"].round(6).tolist(),
+            "cv_rmse_mean": float(res["rmse"].mean()),
+            "cv_spearman_mean": float(res["spearman"].mean()),
+            "cv_median_creator_spearman_mean": float(res["median_creator_spearman"].mean()),
+            **cmp,
+            "ablation": ablation_verdict(cmp, max_worse_folds),
+        }
+        if log:
+            row = _log_row(step, name, base_name, feats, res, cmp, f"ablation: {out['ablation']}")
+            append_log(ev["log_path"], row)
+        return out
+
+    for g in tried:
+        summary["candidates"][f"-{g}"] = candidate(f"-{g}", [g])
+    dropped = [g for g in tried if summary["candidates"][f"-{g}"]["ablation"] == "drop"]
+    summary["dropped_groups"] = dropped
+    summary["kept_groups"] = [g for g in present if g not in dropped]
+    if len(dropped) > 1:
+        name = "-" + "-".join(dropped)
+        summary["candidates"][name] = candidate(name, dropped)
     return summary

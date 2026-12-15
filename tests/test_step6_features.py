@@ -488,3 +488,81 @@ def test_trends_handle_missing_sounds_hashtags_and_times(raw):
     # the same videos with a sound keep their values
     ref = trend_features.trend_features(df, v, eng, recent_n=5, min_n=1)
     pd.testing.assert_frame_equal(out, ref)
+
+
+@pytest.mark.parametrize(
+    "deltas, want",
+    [
+        ([-0.001, -0.002, -0.001, -0.003], "drop"),  # better without it everywhere
+        ([0.0, 0.0, 0.0, 0.0], "drop"),  # no effect: simpler model wins
+        ([-0.003, 0.001, -0.002, -0.001], "drop"),  # worse in 1 fold, mean < 0
+        ([-0.004, 0.001, 0.001, -0.001], "keep"),  # worse in 2 folds
+        ([-0.001, 0.004, -0.001, -0.001], "keep"),  # worse in 1 fold but mean > 0
+    ],
+)
+def test_ablation_verdict(deltas, want):
+    cmp = fe_eval.compare_folds([1.0] * 4, [1.0 + d for d in deltas])
+    assert fe_eval.ablation_verdict(cmp) == want
+
+
+def test_run_group_ablation_drops_one_group_at_a_time(base_new, tmp_path):
+    base, groups = base_new
+    rng = np.random.default_rng(0)
+    base = base.assign(
+        target_abs=rng.normal(6, 1, len(base)) + base["follower_change_3d"].fillna(0)
+    )
+    train = base.assign(
+        target_rel=base["target_abs"] - base.groupby("author_id")["target_abs"].transform("median")
+    )
+    main_excl = ["emotions", "form", "drift", "follower_growth", "trends", "hooks"]
+    calls = []
+
+    def fold_data_fn(config, tr_df, exclude_groups):
+        calls.append(sorted(exclude_groups))
+        params = {**PARAMS, "exclude_groups": exclude_groups}
+        out = []
+        for tr, va in make_chrono_cv_splits(
+            tr_df["author_id"], tr_df["create_dt"], n_splits=3, val_frac=0.15, embargo_days=14
+        ):
+            X_tr, X_va, sel = fold_feature_frames(base, groups, tr, va, **params)
+            out.append(FoldData(X_tr, X_va, tr, va, sel.groups))
+        return out
+
+    cfg = {
+        "seed": 1,
+        "features": {"exclude_groups": main_excl},
+        "fe_eval": {
+            "rf_params": {"n_estimators": 5, "min_samples_leaf": 5, "max_features": 0.5},
+            "exclude_groups": ["emotions", "cat_dominant_emotion"],
+            "exclude_prefixes": ["emotion_", "dominant_emotion"],
+            "log_path": str(tmp_path / "log.csv"),
+        },
+    }
+    summary = fe_eval.run_group_ablation(
+        cfg,
+        train,
+        add_groups=["follower_growth"],
+        groups=["follower_growth", "timing", "trends"],
+        fold_data_fn=fold_data_fn,
+    )
+    # folds built once, with follower_growth in and the other step-6 groups out
+    assert calls == [sorted(g for g in main_excl if g != "follower_growth")]
+    assert summary["baseline"]["added_groups"] == ["follower_growth"]
+    # trends is not in the baseline, so it is not tried
+    singles = [n for n in summary["candidates"] if n.count("-") == 1]
+    assert singles == ["-follower_growth", "-timing"]
+    for name, g in (("-follower_growth", "follower_growth"), ("-timing", "timing")):
+        c = summary["candidates"][name]
+        assert c["ablation"] in {"drop", "keep"}
+        assert len(c["delta_per_fold"]) == 3
+        assert all(set(r) <= set(groups[g]) and r for r in c["removed_features_per_fold"])
+    assert set(summary["dropped_groups"]) | set(summary["kept_groups"]) >= {
+        "follower_growth",
+        "timing",
+    }
+    if len(summary["dropped_groups"]) > 1:
+        assert "-" + "-".join(summary["dropped_groups"]) in summary["candidates"]
+    log = pd.read_csv(tmp_path / "log.csv")
+    assert log["name"].iloc[0] == "S7_base"
+    assert {"-follower_growth", "-timing"} <= set(log["name"])
+    assert (log["step"] == 7).all()
