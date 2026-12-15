@@ -140,6 +140,13 @@ def main() -> int:
             for a, c in old["by_author"].items()
             if c["source"] in ("llm", "mixed") or (c["source"] == "none" and a in no_advice)
         }
+        # facts changed since (new NB17 results / code) → generate again
+        done = {
+            a: c
+            for a, c in done.items()
+            if [i["fact"]["feature_code"] for i in c["items"] if i.get("fact")]
+            == [f.feature for f in rec.collect_facts(a, inputs)]
+        }
         print(f"resume: {len(done)} creators kept from {out.name}")
 
     meta = {

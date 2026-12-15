@@ -145,6 +145,41 @@ def test_gemini_and_groq_requests(monkeypatch):
     assert cap[-1].get_header("Authorization") == "Bearer KEY"
 
 
+def test_parse_json_with_thinking_text_and_cut_off():
+    t = 'Plan: answer as {"advice": [...]}.\n```json\n{"advice": [{"id": 1, "text": "a"}]}\n```'
+    assert llm._parse_json(t) == {"advice": [{"id": 1, "text": "a"}]}
+    with pytest.raises(llm.LLMError, match="cut off"):
+        llm._parse_json('{\n "advice": [\n  {"id": 1, "text": "Експери')
+
+
+def test_gemini_skips_thought_parts_and_reports_max_tokens(monkeypatch):
+    cap = []
+    body = {
+        "candidates": [
+            {
+                "finishReason": "STOP",
+                "content": {
+                    "parts": [
+                        {"text": "thinking {not json", "thought": True},
+                        {"text": '{"advice": []}'},
+                    ]
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr(llm.urllib.request, "urlopen", _fake_urlopen(cap, body))
+    c = llm.LLMClient(llm.LLMSettings(provider="gemini", model="gm"), "K")
+    assert c.complete_json("s", "u") == {"advice": []}
+    body["candidates"][0] = {
+        "finishReason": "MAX_TOKENS",
+        "content": {"parts": [{"text": '{"adv'}]},
+    }
+    monkeypatch.setattr(llm.urllib.request, "urlopen", _fake_urlopen(cap, body))
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    with pytest.raises(llm.LLMError, match="max_tokens"):
+        c.complete_json("s", "u")
+
+
 def test_retry_on_429_then_error(monkeypatch):
     calls = []
 

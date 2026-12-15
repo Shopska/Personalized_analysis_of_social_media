@@ -131,4 +131,36 @@ def test_only_groups_that_passed_step8(monkeypatch):
 def test_names_and_actionable():
     assert rec.is_actionable("duration_log_vs_creator") and rec.is_actionable("topic_Lifestyle")
     assert not rec.is_actionable("followers_log") and not rec.is_actionable("form_slope10")
-    assert "звичним" in rec.feature_name_uk("duration_log_vs_creator")
+    assert rec.feature_name_uk("duration_log_vs_creator") == rec.feature_name_uk("duration_log")
+
+
+def test_one_fact_per_thing():
+    inp = _inputs()
+    inp["reliability"] = pd.DataFrame(
+        {
+            "variant": ["+trends", "+trends"],
+            "author_id": [5, 5],
+            "coef": [0.2, 0.1],
+            "p_value": [0.05, 0.05],
+            "reliable": [True, True],
+            "feature": ["hashtag_uses_7d_max_log", "hashtag_uses_7d_mean_log"],
+            "n_train": [80, 80],
+        }
+    )
+    n = 12
+    inp["shap_values"] = pd.DataFrame(
+        {
+            "author_id": [5] * n,
+            "sticker_len_log": [-0.05] * n,  # gap
+            "sticker_len_log_vs_creator": [0.04] * n,  # strength of the same thing
+        }
+    )
+    inp["importance"] = pd.DataFrame(
+        {
+            "feature": ["sticker_len_log", "sticker_len_log_vs_creator"],
+            "mean_abs_shap": [0.05, 0.04],
+            "direction": [0.8, 0.9],
+        }
+    )
+    feats = [f.feature for f in rec.collect_facts(5, inp)]
+    assert feats == ["hashtag_uses_7d_max_log", "sticker_len_log"]

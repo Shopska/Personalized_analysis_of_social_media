@@ -65,7 +65,7 @@ class LLMSettings:
     provider: str = "templates"
     model: str | None = None
     temperature: float = 0.2
-    max_tokens: int = 1500
+    max_tokens: int = 8192
     timeout_s: float = 60.0
     max_retries: int = 3
     extra: dict[str, Any] = field(default_factory=dict)
@@ -83,7 +83,7 @@ class LLMSettings:
             provider=prov,
             model=models.get(prov) or DEFAULT_MODELS.get(prov),
             temperature=float(llm.get("temperature", 0.2)),
-            max_tokens=int(llm.get("max_tokens", 1500)),
+            max_tokens=int(llm.get("max_tokens", 8192)),
             timeout_s=float(llm.get("timeout_s", 60)),
             max_retries=int(llm.get("max_retries", 3)),
         )
@@ -125,22 +125,29 @@ def load_api_keys(env_file: str | Path | None = ".env") -> list[str]:
     return [n for n in names if os.environ.get(n)]
 
 
-def _parse_json(text: str) -> dict:
-    """The model's answer as a dict; tolerates ```json fences and text around the object."""
-    t = text.strip()
-    if t.startswith("```"):
-        t = t.strip("`")
-        t = t[t.find("\n") + 1 :] if "\n" in t else t
-    start, end = t.find("{"), t.rfind("}")
-    if start == -1 or end <= start:
-        raise LLMError(f"no JSON object in the answer: {text[:200]!r}")
-    try:
-        out = json.loads(t[start : end + 1])
-    except json.JSONDecodeError as e:
-        raise LLMError(f"bad JSON from the model: {e}") from e
-    if not isinstance(out, dict):
-        raise LLMError("the model's JSON is not an object")
-    return out
+def _parse_json(text: str, key: str = "advice") -> dict:
+    """The JSON object in the model's answer.
+
+    Tolerates ```json fences and text around the object (e.g. the model "thinking out
+    loud" before it): every ``{`` is tried with ``raw_decode``; an object with ``key``
+    wins, else the largest object.
+    """
+    dec = json.JSONDecoder()
+    found: list[dict] = []
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = dec.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            if key in obj:
+                return obj
+            found.append(obj)
+    if found:
+        return max(found, key=lambda o: len(json.dumps(o)))
+    raise LLMError(f"no complete JSON object in the answer (cut off?): {text[:120]!r}")
 
 
 def _post_json(url: str, payload: dict, headers: dict, timeout: float) -> dict:
@@ -177,8 +184,11 @@ class LLMClient:
                     break
             except (urllib.error.URLError, TimeoutError) as e:
                 last = LLMError(f"network error: {e}")
-            except LLMError as e:  # bad JSON: one more try may fix it
+            except LLMError as e:  # bad / cut-off JSON: one more try, no long wait
                 last = e
+                if attempt >= 1:
+                    break
+                continue
             if attempt < self.s.max_retries:
                 time.sleep(min(60.0, 2.0 * 2**attempt))
         raise last or LLMError("unknown LLM error")
@@ -203,10 +213,15 @@ class LLMClient:
         }
         out = _post_json(url, payload, {"x-goog-api-key": self.key}, self.s.timeout_s)
         try:
-            parts = out["candidates"][0]["content"]["parts"]
-            return "".join(p.get("text", "") for p in parts)
+            cand = out["candidates"][0]
+            parts = cand.get("content", {}).get("parts", [])
         except (KeyError, IndexError) as e:
             raise LLMError(f"unexpected Gemini answer: {str(out)[:300]}") from e
+        # "thinking" models may return their reasoning as parts marked thought=True
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        if cand.get("finishReason") == "MAX_TOKENS" and "}" not in text[-5:]:
+            raise LLMError("answer cut off at llm.max_tokens (thinking tokens count too): raise it")
+        return text
 
     def _call_groq(self, system: str, user: str) -> str:
         payload = {

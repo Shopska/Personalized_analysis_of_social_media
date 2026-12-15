@@ -286,14 +286,14 @@ FEATURE_UK: dict[str, str] = {
     "videos_prev_1d": "публікацій за попередню добу",
     "videos_prev_7d": "публікацій за попередній тиждень",
     "has_desc": "відео з описом",
-    "desc_len_log": "довжини опису",
+    "desc_len_log": "тексту в описі",
     "desc_n_words": "слів в описі",
     "desc_n_emojis": "емодзі в описі",
     "desc_n_mentions": "@-згадок в описі",
     "desc_has_question": "питань в описі",
     "n_hashtags": "хештегів",
     "has_sticker_text": "тексту на екрані",
-    "sticker_len_log": "тексту на екрані (довжина)",
+    "sticker_len_log": "тексту на екрані",
     "has_transcript": "мовлення у відео",
     "original_sound": "власного оригінального звуку",
     "sound_prev_uses_log": "популярних (часто використаних) звуків",
@@ -346,8 +346,8 @@ PERSONAL_FILES = ("per_creator_reliability_final.csv", "per_creator_reliability.
 def feature_name_uk(feature: str) -> str:
     base = feature[: -len("_vs_creator")] if feature.endswith("_vs_creator") else feature
     if base in FEATURE_UK:
-        name = FEATURE_UK[base]
-        return f"{name} (порівняно з твоїм звичним)" if base != feature else name
+        # *_vs_creator and its base are one fact for the creator (collect_facts keeps one)
+        return FEATURE_UK[base]
     for pre, what in (
         ("topic_", "тематики"),
         ("music_source_", "джерела музики"),
@@ -695,7 +695,7 @@ _BANNED_RE = re.compile(
 _EXPERIMENT_RE = re.compile(r"експеримент|спробу|протесту|перевір", re.IGNORECASE)
 _MORE_RE = re.compile(r"частіше|більше|додава|збільш", re.IGNORECASE)
 _LESS_RE = re.compile(r"рідше|менше|зменш|уника|раніше", re.IGNORECASE)
-_KEEP_RE = re.compile(r"збереж|зберіга|продовж|тримай", re.IGNORECASE)
+_KEEP_RE = re.compile(r"збереж|зберег|зберіга|продовж|тримай|залиш", re.IGNORECASE)
 _PCT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
 MAX_ITEM_CHARS = 450
 
@@ -850,16 +850,50 @@ def _default_settings():
     return LLMSettings.from_config(cfg)
 
 
+# Features that are one thing for a creator: X and X_vs_creator, and these families.
+SAME_THING = {
+    "hashtag_uses_7d_max_log": "hashtag_uses_7d",
+    "hashtag_uses_7d_mean_log": "hashtag_uses_7d",
+    "has_sticker_text": "sticker",
+    "sticker_len_log": "sticker",
+    "has_desc": "desc",
+    "desc_len_log": "desc",
+    "desc_n_words": "desc",
+    "sound_prev_uses_log": "sound_popularity",
+    "sound_prev_authors_log": "sound_popularity",
+    "sound_prev_7d_log": "sound_popularity",
+    "videos_prev_1d": "posting_frequency",
+    "videos_prev_7d": "posting_frequency",
+}
+
+
+def fact_key(feature: str) -> str:
+    base = feature[: -len("_vs_creator")] if feature.endswith("_vs_creator") else feature
+    return SAME_THING.get(base, base)
+
+
 def collect_facts(author_id, inputs: dict, max_personal: int = 3, max_shap: int = 2) -> list[Fact]:
-    """Personal checked slopes first, then SHAP facts (no duplicate features)."""
-    facts = personal_facts(
-        inputs.get("reliability"), author_id, max_personal, inputs.get("allowed_variants")
+    """Personal checked slopes first, then SHAP facts; one fact per thing.
+
+    ``X`` and ``X_vs_creator`` (and the families in ``SAME_THING``) describe one choice of
+    the creator, so only the strongest fact about it is kept — otherwise the creator
+    could get "keep your on-screen text" and "add more on-screen text" at once.
+    """
+    seen: set[str] = set()
+    facts: list[Fact] = []
+    personal = personal_facts(
+        inputs.get("reliability"), author_id, 3 * max_personal, inputs.get("allowed_variants")
     )
-    seen = {f.feature for f in facts}
-    for f in shap_facts(inputs.get("shap_values"), inputs.get("importance"), author_id, max_shap):
-        if f.feature not in seen:
+    shap = shap_facts(inputs.get("shap_values"), inputs.get("importance"), author_id, 3 * max_shap)
+    for group, cap in ((personal, max_personal), (shap, max_shap)):
+        n = 0
+        for f in group:
+            k = fact_key(f.feature)
+            if k in seen or n >= cap:
+                continue
             facts.append(f)
-            seen.add(f.feature)
+            seen.add(k)
+            n += 1
     return facts
 
 

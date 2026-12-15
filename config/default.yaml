@@ -160,7 +160,7 @@ llm:
     groq: llama-3.3-70b-versatile    # key: GROQ_API_KEY, console.groq.com/keys (free)
     anthropic: claude-haiku-4-5      # key: ANTHROPIC_API_KEY (paid)
   temperature: 0.2
-  max_tokens: 1500
+  max_tokens: 8192          # "thinking" models (Gemini Flash) count reasoning tokens here too
   timeout_s: 60
   max_retries: 3            # retries on 429 / 5xx with backoff, then templates
   examples:                 # pre-generated advice for the demo / defense
