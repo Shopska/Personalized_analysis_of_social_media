@@ -36,10 +36,10 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 5 | Form/drift groups in the harness, re-run on the new target — **done — form and drift rejected (NB14)** | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks — **done (NB13): `follower_growth` kept (ΔCV RMSE −0.0015, better in 4/4 folds); `trends` and `hooks` dropped (worse in 4/4)** | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` — **ablation done (NB15): `timing`, `transcript`, `hashtags` dropped, 10 groups kept (CV RMSE 0.9971 → 0.9965); re-tune and `feature_spec.json` next** | OK |
-| 8 | Per-creator vs global, emotions in per-creator, SHAP — **in progress (NB15, `per_creator.py`): global RF + per-creator offset and ridge slopes on OOB residuals, rules below** | OK |
+| 8 | Per-creator vs global, emotions in per-creator, SHAP — **first run (NB16, `per_creator.py`): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0063); `trends` = personal (beats offset and shuffled control in 4/4); `emotions` weak signal; `hooks`, `form` no. To re-run after step 7 with alpha up to 3000** | OK |
 | 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
 
-## Step 8: rules fixed before running (NB15)
+## Step 8: rules fixed before running (NB16)
 
 - **Question:** do `hooks`, `trends`, `form`, `emotions` (all rejected for the global RF) help individual creators?
 - **Model:** global RF (step-0 features + `follower_growth`) → residuals (OOB on train) → per creator: `M0` = shrunk offset `sum(r)/(n+5)`; `+g` = offset + ridge slopes on group *g*, standardised within the creator, one `alpha` for all (chosen on fold 1 from 3/10/30/100/300).

@@ -57,7 +57,7 @@ CANDIDATE_GROUPS = ("hooks", "trends", "form", "emotions")
 GLOBAL_EXTRA_GROUPS = (
     "follower_growth",
 )  # passed step 6, so it is in the global model
-ALPHAS = (3.0, 10.0, 30.0, 100.0, 300.0)
+ALPHAS = (3.0, 10.0, 30.0, 100.0, 300.0)  # NB16 run 1: 300 won for every group → widen next run
 CLIP_Z = 5.0  # standardised val features are clipped to ±5 (no wild extrapolation)
 
 
