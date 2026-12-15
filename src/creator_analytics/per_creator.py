@@ -109,14 +109,13 @@ def build_exclude_groups(
 # ── Stage 1: global RF with OOB residuals ────────────────────────────────────
 
 
-def global_rf_oob(
+def fit_global_rf(
     X_tr: pd.DataFrame,
     y_tr: np.ndarray,
-    X_va: pd.DataFrame,
     rf_params: dict,
     seed: int = 42,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Fit the global RF; return ``(oob_pred_train, pred_val)``.
+) -> tuple[Pipeline, np.ndarray]:
+    """Fit the global RF (median imputation + RF); return ``(pipeline, oob_pred_train)``.
 
     A train row that happens to be in every bootstrap sample has no OOB prediction
     (sklearn gives NaN or 0 with a warning); it gets the in-sample prediction instead.
@@ -133,6 +132,18 @@ def global_rf_oob(
     bad = ~np.isfinite(oob)
     if bad.any():
         oob[bad] = pipe.predict(X_tr.to_numpy()[bad])
+    return pipe, oob
+
+
+def global_rf_oob(
+    X_tr: pd.DataFrame,
+    y_tr: np.ndarray,
+    X_va: pd.DataFrame,
+    rf_params: dict,
+    seed: int = 42,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit the global RF; return ``(oob_pred_train, pred_val)`` (see :func:`fit_global_rf`)."""
+    pipe, oob = fit_global_rf(X_tr, y_tr, rf_params, seed)
     return oob, pipe.predict(X_va.to_numpy())
 
 
@@ -143,20 +154,21 @@ def stage1_fold(
     rf_params: dict,
     seed: int = 42,
     groups: Iterable[str] = CANDIDATE_GROUPS,
-) -> tuple[pd.DataFrame, dict]:
+    return_model: bool = False,
+):
     """One fold of stage 1 → a frame with everything stage 2 needs.
 
     Columns: ``role`` (train / val), ``author_id``, ``y`` (fold-relative target),
     ``base`` (global prediction: OOB on train), then the candidate columns. Also returns
-    ``{group: columns}`` and the global feature list.
+    ``{group: columns}`` and the global feature list; with ``return_model`` also the
+    fitted global pipeline (notebook 17 reuses this with the test split as the val rows).
     """
     feats, cand = split_fold_columns(fold, groups)
     y = fold_relative_target(train["target_abs"], train["author_id"], fold.train_idx)
     y_tr, y_va = y[fold.train_idx], y[fold.val_idx]
     t0 = time.time()
-    oob, pred = global_rf_oob(
-        fold.X_train[feats], y_tr, fold.X_val[feats], rf_params, seed
-    )
+    pipe, oob = fit_global_rf(fold.X_train[feats], y_tr, rf_params, seed)
+    pred = pipe.predict(fold.X_val[feats].to_numpy())
     logger.info(
         "Fold %d: global RF on %d features in %.0fs",
         k + 1,
@@ -176,7 +188,8 @@ def stage1_fold(
         part.insert(0, "role", role)
         parts.append(part)
     meta = {"fold": k + 1, "global_features": feats, "groups": cand}
-    return pd.concat(parts, ignore_index=True), meta
+    frame = pd.concat(parts, ignore_index=True)
+    return (frame, meta, pipe) if return_model else (frame, meta)
 
 
 # ── Stage 2: per-creator ridge on the residuals ──────────────────────────────

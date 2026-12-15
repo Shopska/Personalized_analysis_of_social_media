@@ -36,7 +36,7 @@ Chronological split with a 14-day embargo is the main protocol (NB08–09). Step
 | 5 | Form/drift groups in the harness, re-run on the new target — **done — form and drift rejected (NB14)** | AS |
 | 6 | New features: follower growth, sound/hashtag trends, hooks — **done (NB13): `follower_growth` kept (ΔCV RMSE −0.0015, better in 4/4 folds); `trends` and `hooks` dropped (worse in 4/4)** | OK |
 | 7 | Ablation, re-tune RF, `feature_spec.json` — **ablation done (NB15): `timing`, `transcript`, `hashtags` dropped, 10 groups kept (CV RMSE 0.9971 → 0.9965); re-tune and `feature_spec.json` next** | OK |
-| 8 | Per-creator vs global, emotions in per-creator, SHAP — **per-creator done (NB16, run 2 on top of step 7): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0061); `trends`, `form`, `emotions` = personal, `timing` weak signal, `hooks` no; AUC «beats creator median» 0.59, top-quarter hit rate 62 % vs 55 %; reliable per-creator advice above chance but not yet confirmed on val. SHAP + LLM layer next (NB17)** | OK |
+| 8 | Per-creator vs global, emotions in per-creator, SHAP — **per-creator done (NB16, run 2 on top of step 7): creator offset beats the global RF in 4/4 folds (ΔRMSE −0.0061); `trends`, `form`, `emotions` = personal, `timing` weak signal, `hooks` no; AUC «beats creator median» 0.59, top-quarter hit rate 62 % vs 55 %; reliable per-creator advice above chance but not yet confirmed on val. SHAP + LLM layer: code ready (NB17: final global RF on all train → one test evaluation, reliability of personal advice on test, exact TreeSHAP, `recommend.build_advice` from checked facts only); run pending** | OK |
 | 9 | README, report (incl. negative NB10/NB11 result), slides, poster | OK |
 
 ## Step 8: rules fixed before running (NB16)
