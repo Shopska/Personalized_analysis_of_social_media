@@ -132,6 +132,7 @@ fe_eval:
   step7_baseline_name: S7_base
   step7_max_worse_folds: 1
   step7_summary_path: results/fe_step7.json
+  step7_smoke_creators: null   # smoke test only: random subset of N creators (NB15 QUICK)
 
 tuning:
   n_iter_rf: 10

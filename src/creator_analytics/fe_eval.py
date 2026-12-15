@@ -30,6 +30,7 @@ import datetime
 import json
 import logging
 import subprocess
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -509,7 +510,10 @@ def run_group_ablation(
     if skipped:
         logger.warning("Not in the baseline folds, skipped: %s", skipped)
 
+    logger.info("Step 7: %d groups to try: %s", len(tried), tried)
+    t0 = time.time()
     base_res = score(base_feats)
+    logger.info("Baseline scored: CV RMSE %.4f (%.0fs)", base_res["rmse"].mean(), time.time() - t0)
     summary = {
         "baseline": {
             "name": base_name,
@@ -550,8 +554,18 @@ def run_group_ablation(
             append_log(ev["log_path"], row)
         return out
 
-    for g in tried:
-        summary["candidates"][f"-{g}"] = candidate(f"-{g}", [g])
+    for i, g in enumerate(tried, 1):
+        t0 = time.time()
+        c = summary["candidates"][f"-{g}"] = candidate(f"-{g}", [g])
+        logger.info(
+            "[%d/%d] -%s: mean Δ %+.4f → %s (%.0fs)",
+            i,
+            len(tried),
+            g,
+            c["delta_mean"],
+            c["ablation"],
+            time.time() - t0,
+        )
     dropped = [g for g in tried if summary["candidates"][f"-{g}"]["ablation"] == "drop"]
     summary["dropped_groups"] = dropped
     summary["kept_groups"] = [g for g in present if g not in dropped]

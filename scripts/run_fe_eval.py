@@ -42,7 +42,12 @@ Step 7 — ablation (notebook 15):
     A group is dropped if without it the mean ΔRMSE ≤ 0 and RMSE is worse in at most
     fe_eval.step7_max_worse_folds fold(s) (docs/plan.md). If several groups are dropped,
     the baseline minus all of them is scored too. Writes fe_eval.step7_summary_path;
-    --groups limits the groups tried.
+    --groups limits the groups tried. Smoke test (minutes, not for decisions):
+
+    python scripts/run_fe_eval.py --override fe_eval.step7_smoke_creators=150 \
+        --override fe_eval.rf_params.n_estimators=10 \
+        --override fe_eval.log_path=results/smoke/fe_experiments.csv \
+        --override fe_eval.step7_summary_path=results/smoke/fe_step7.json step7
 
 Needs data/processed built on this branch (python -m creator_analytics build).
 Run from the project root.
@@ -55,6 +60,8 @@ import os
 import sys
 import time
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
@@ -251,8 +258,18 @@ def cmd_step6(cfg: dict, args) -> None:
 def cmd_step7(cfg: dict, args) -> None:
     import json
 
+    from creator_analytics.utils import setup_logging
+
+    setup_logging()
     ev = cfg["fe_eval"]
     train, _, _ = load(cfg)
+    n_smoke = ev.get("step7_smoke_creators")
+    if n_smoke:  # smoke test: a random subset of creators, not for decisions
+        rng = np.random.default_rng(cfg["seed"])
+        creators = train["author_id"].unique()
+        keep = rng.choice(creators, size=min(int(n_smoke), len(creators)), replace=False)
+        train = train[train["author_id"].isin(keep)].reset_index(drop=True)
+        print(f"SMOKE TEST: {len(keep)} creators, {len(train):,} train rows")
     t0 = time.time()
     summary = fe_eval.run_group_ablation(
         cfg,
@@ -274,6 +291,7 @@ def cmd_step7(cfg: dict, args) -> None:
     print(f"Dropped: {summary['dropped_groups']}")
     print(f"Kept:    {summary['kept_groups']}  ({time.time() - t0:.0f}s)")
     path = Path(ev.get("step7_summary_path", "results/fe_step7.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Saved {path} and appended to {ev['log_path']}")
 
