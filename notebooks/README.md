@@ -20,6 +20,7 @@ Run them in order: each one uses the outputs of the previous ones.
 | 12 | `12-rolling-target.ipynb` | Plan step 3: rolling target `target_roll`, leakage check, videos dropped by the 5-known rule, old vs new target on the same videos in log-views; success criterion not met | `results/roll_exclusions.csv`, `results/target_comparison*.csv`, `results/target_comparison_creators.parquet`, `results/figures/nb12_*.png` |
 | 13 | `13-new-features.ipynb` | Plan step 6: new groups `follower_growth`, `trends`, `hooks` (zero-shot hook labels + 250-video review sample), leakage checks, each group vs the per-fold step-0 baseline; Colab with GPU | `results/fe_step6.json`, `results/fe_experiments.csv`, `results/figures/nb13_*.png`, `data/interim/hook_*` (Drive) |
 | 14 | `14-form-drift-harness.ipynb` | Plan step 5: `form` and `drift` groups in the step-0 harness on `target_rel`, local baseline (`--baseline-path`); both mixed (1/4 folds), not kept | `results/fe_baseline_local.json`, `results/fe_experiments.csv`, `results/figures/nb14_*.png` |
+| 15 | `15-ablation.ipynb` | Plan step 7: leave-one-group-out ablation on step 0 + `follower_growth`, per-fold preprocessing; rule in `docs/plan.md` (Colab, CPU) | `results/fe_step7.json`, `results/fe_experiments.csv`, `results/figures/nb15_*.png` |
 
 `data/processed/` and `models/` are not in git, so notebooks 04–07 need notebook 03 to be run first in the same environment.
 
